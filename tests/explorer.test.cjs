@@ -40,6 +40,65 @@ test('all published feature types have a visible or optional map layer', () => {
   ]) assert(pairs.has(pair), `Missing ${pair}`);
 });
 
+test('appearance presets retain all layers and keep labels and category colors legible', () => {
+  const state = evaluate('state');
+  const themes = evaluate('mapThemes');
+  const groups = evaluate('groups');
+  const original = evaluate("buildStyle('2026-12-16.0')");
+  assert.equal(JSON.stringify(evaluate("themedStyle('2026-12-16.0')")), JSON.stringify(original));
+  const luminance = hex => {
+    const channels = [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16) / 255)
+      .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  };
+  const contrast = (left, right) => {
+    const values = [luminance(left), luminance(right)].sort((a, b) => b - a);
+    return (values[0] + 0.05) / (values[1] + 0.05);
+  };
+  for (const [id, palette] of Object.entries(themes)) {
+    if (id === 'original') continue;
+    state.mapTheme = id;
+    const layers = evaluate("themedStyle('2026-12-16.0')").layers;
+    const byId = Object.fromEntries(layers.map(layer => [layer.id, layer]));
+    assert.equal(layers.length, original.layers.length, `${id} lost a layer`);
+    assert.equal(contrast(byId['division-labels'].paint['text-color'], palette.land) >= 4.5, true, `${id} land labels`);
+    assert.equal(contrast(byId['water-body-labels'].paint['text-color'], palette.water) >= 4.5, true, `${id} water labels`);
+    for (const group of Object.values(groups)) for (const item of group.items) {
+      const color = evaluate('featureColor')(item[2]);
+      assert.ok(contrast(color, palette.land) >= 4.5, `${id} ${item[1]} on land`);
+    }
+    assert.notEqual(JSON.stringify(byId.places.paint['circle-color']), JSON.stringify(original.layers.find(layer => layer.id === 'places').paint['circle-color']));
+  }
+  state.mapTheme = 'original';
+});
+
+test('changing appearance updates paint without replacing sources or filters', () => {
+  const calls = [];
+  context.themeMapStub = {
+    getLayer: () => true,
+    setPaintProperty: (id, property, value) => calls.push([id, property, value]),
+  };
+  vm.runInContext("map = themeMapStub; styleLoaded = true; activeRelease = '2026-12-16.0'; state.mapTheme = 'blueprint'; applyMapTheme()", context);
+  assert.ok(calls.some(([id, property]) => id === 'places' && property === 'circle-color'));
+  assert.ok(calls.some(([id, property]) => id === 'road-labels' && property === 'text-halo-color'));
+  assert.ok(calls.some(([id, property]) => id === 'building-part-extrusions' && property === 'fill-extrusion-color'));
+  vm.runInContext("state.mapTheme = 'original'; map = undefined; styleLoaded = false; activeRelease = undefined", context);
+});
+
+test('recorded building colors use the selected palette in 2D and shaped roofs', () => {
+  const state = evaluate('state');
+  state.mapTheme = 'white';
+  state.buildingColor = 'facade_color';
+  const color = evaluate('buildingColor')();
+  assert.ok(JSON.stringify(color).includes('"to-rgba"'));
+  assert.equal(evaluate('wallPaintHex')({ facade_color: '#fff' }, {}), '#6e6e6e');
+  assert.equal(evaluate('roofColorHex')({ roof_color: '#fff' }, {}), '#6e6e6e');
+  state.mapTheme = 'slate';
+  assert.equal(evaluate('wallPaintHex')({ facade_color: '#000' }, {}), '#c4c4c4');
+  state.buildingColor = 'function';
+  state.mapTheme = 'original';
+});
+
 test('raised building parts use ground-relative top and base heights', () => {
   const style = evaluate("buildStyle('2026-12-16.0')");
   const layer = style.layers.find(item => item.id === 'building-part-extrusions');

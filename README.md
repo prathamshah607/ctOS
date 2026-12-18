@@ -1,8 +1,10 @@
 # ctOS
 
-A static, browser-only Overture Maps explorer. MapLibre renders Overture's public PMTiles directly; there is no application server, map API key, or hosted copy of the tiles.
+ctOS is a static, browser-based explorer for [Overture Maps](https://overturemaps.org/) data. Inspect buildings, transportation, water, infrastructure, places, addresses, and other map features in 2D or 3D. MapLibre renders Overture's public PMTiles directly; there is no application server, map API key, or hosted copy of the tiles.
 
-## Run locally
+## Quick start
+
+Requirements: a modern browser, Python 3 (or another static file server), and an internet connection. No package install or build step is required.
 
 From this directory:
 
@@ -10,11 +12,24 @@ From this directory:
 python3 -m http.server 8000
 ```
 
-Open <http://localhost:8000>. The page requires an internet connection for Overture data, MapLibre, PMTiles, and map glyphs. The Manrope interface font is bundled locally. It can be published as static files (for example, on a noncommercial GitHub Pages project).
+Open <http://localhost:8000>. Serve the directory over HTTP; opening `index.html` as a local file will not load the data reliably. The page fetches Overture tiles and STAC metadata, MapLibre and PMTiles libraries, and map glyphs from third-party hosts. The Manrope interface font is bundled locally.
+
+Run the automated checks with:
+
+```sh
+node --test tests/*.test.cjs
+```
+
+## How it works
+
+`index.html`, `styles.css`, and `app.js` make up the interface. `geocoder.mjs`, `geocode-providers.mjs`, and `geocode-cache.mjs` power the city and coordinate search. `cities.tsv` is the bundled city index; `taxonomy.csv` is the bundled Places taxonomy. The map uses public Overture PMTiles and checks Overture STAC for the latest release. Browser storage retains the selected appearance and last known release.
+
+You can host the files on any static host that serves them over HTTPS. Keep the directory structure intact so relative paths to fonts, data, and modules resolve. For a production service, generate and host your own tiles: [Overture says its public PMTiles are for inspection and may change or become unavailable without notice](https://docs.overturemaps.org/getting-data/cloud-sources/).
 
 ## What is included
 
 - A collapsible sidebar with Buildings, Transportation, Water, Infrastructure, Places, and Context sections. Places opens a dedicated inner sidebar for search, category filters, and results. Transportation separates roadways, railways, transit lines, and other networks while retaining controls for all published Overture feature types in the PMTiles.
+- Map appearance presets from jet black through slate and blue to jet white. The original palette remains the default. A chosen preset is saved in the browser and recolors terrain, streets, water, buildings, POIs, labels, and optional layers without resetting the map view or layer filters.
 - A searchable, browsable copy of Overture's 2,302-category Places taxonomy (October 2026), with group, category, operating status, confidence and name filters. These are categories within the Places theme, not 2,302 separate map layers. New categories encountered in current tiles are added to the directory. Place results and counts are limited to the current map view. Place tiles begin at zoom 14.
 - Waterway and water-body layers with subtype and class filters, labels, and intermittent-water control; optional bathymetry, land details and network connectors.
 - Selectable building function and specific building type, road class, rail class, and infrastructure subtype filters.
@@ -33,9 +48,14 @@ Bus stops and platforms are `base/infrastructure` features. Overture does not de
 
 The browser builds sloped meshes for simple convex `skillion` and `pyramidal` roofs when Overture supplies the needed height and direction. Roof heights over 30 metres or 75% of the part's above-base height render flat because the simple mesh produces implausible giant wedges for tower-scale values in some source records. Other roof shapes also use flat extrusions. Overture supplies roof attributes and part footprints, not a complete roof mesh; MapLibre GL JS does not yet render its style specification's roof shape properties. The app does not model individual windows or doors.
 
-Data attribution: © OpenStreetMap contributors and Overture Maps Foundation. See [Overture licensing](https://docs.overturemaps.org/attribution/).
+## License and credits
 
-The bundled `taxonomy.csv` is © Overture Maps Foundation, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It comes from the [official taxonomy explorer](https://docs.overturemaps.org/guides/places/taxonomy-explorer/) for release `2026-10-21.0`. Its SHA-256 is `59eecbf9e24859bcdab459e8efeea673b7fcbab06b45bd1c7067f215b3bc25d4`.
+The project's original source and documentation are released under the [Apache License 2.0](LICENSE). Bundled third-party assets and external data retain their own licenses; the Apache license does not relicense them.
 
-The bundled `cities.tsv` comes from the supplied geocoding archive (attributed there to bamwor.com). Wikidata and Nominatim fallback code is adapted from the same archive. Remote results are attributed in the search results; Nominatim data is © OpenStreetMap contributors.
-# ctOS
+- Overture map data: © OpenStreetMap contributors, Overture Maps Foundation. Individual Overture themes and sources can have additional conditions; see [Overture attribution and licensing](https://docs.overturemaps.org/attribution/). Keep the attribution visible when deploying a copy.
+- `fonts/Manrope-*.ttf`: Copyright 2018 The Manrope Project Authors; [SIL Open Font License 1.1](fonts/OFL.txt).
+- `taxonomy.csv`: © Overture Maps Foundation, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It comes from the [official taxonomy explorer](https://docs.overturemaps.org/guides/places/taxonomy-explorer/) for release `2026-10-21.0`; SHA-256: `59eecbf9e24859bcdab459e8efeea673b7fcbab06b45bd1c7067f215b3bc25d4`.
+- `cities.tsv`: Data from Bamwor, according to the supplied geocoding archive. [Bamwor's public datasets](https://github.com/bamwor-dev/bamwor-open-data#license) use CC BY 4.0, but the archive does not identify the exact dataset or carry a license manifest. The city index may include GeoNames data, which also requires [GeoNames attribution](https://www.geonames.org/export/).
+- MapLibre GL JS, PMTiles, and Earcut are fetched from unpkg at runtime, not bundled in this repository. Their own licenses apply. Wikidata and Nominatim results are fetched on demand and attributed in the search UI; Nominatim data is © OpenStreetMap contributors.
+
+The Wikidata and Nominatim fallback code was adapted from `geocoding-files.zip`. That archive does not include a license notice. Confirm the archive's code and city-data rights, or replace them with sources of known license, before publishing a release.

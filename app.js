@@ -8,6 +8,22 @@ const GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
 const FONT = ['Noto Sans Regular'];
 const TAXONOMY_CSV = './taxonomy.csv';
 const EMPTY_FEATURES = { type: 'FeatureCollection', features: [] };
+const MAP_THEME_KEY = 'ctos-map-theme';
+const mapThemes = {
+  original: { name: 'Original', note: 'The current Overture look', preview: ['#172b2c', '#243936', '#f8e398'] },
+  black: { name: 'Jet black', note: 'Near black with luminous detail', preview: ['#030507', '#101820', '#a5e4ff'], background: '#030507', land: '#101820', cover: '#1b302d', water: '#073951', roadEdge: '#010203', railEdge: '#010203', outline: '#34434b', label: '#f2f8fc', halo: '#030507', accent: '#9ee5ff', light: false },
+  graphite: { name: 'Graphite', note: 'Soft black and steel', preview: ['#11161b', '#29343a', '#b8d6e1'], background: '#11161b', land: '#29343a', cover: '#344942', water: '#24566a', roadEdge: '#0b1014', railEdge: '#0b1014', outline: '#52626a', label: '#eff5f5', halo: '#141c21', accent: '#a8deef', light: false },
+  slate: { name: 'Slate', note: 'Cool midtone contrast', preview: ['#263843', '#40515b', '#d4e9ef'], background: '#263843', land: '#40515b', cover: '#4b655b', water: '#27677e', roadEdge: '#172730', railEdge: '#172730', outline: '#20333b', label: '#f9fcfb', halo: '#20343d', accent: '#c6eafa', light: false },
+  midnight: { name: 'Midnight blue', note: 'Deep navy and cyan', preview: ['#05101e', '#132d48', '#5adcf5'], background: '#05101e', land: '#132d48', cover: '#184745', water: '#075279', roadEdge: '#030c18', railEdge: '#030c18', outline: '#365773', label: '#f0faff', halo: '#071626', accent: '#6ee8ff', light: false },
+  blueprint: { name: 'Blueprint', note: 'Rich blue city grid', preview: ['#073055', '#195477', '#a6f0ff'], background: '#073055', land: '#195477', cover: '#216b69', water: '#0a76a2', roadEdge: '#052643', railEdge: '#052643', outline: '#0a3d5e', label: '#f3fbff', halo: '#083757', accent: '#b3f5ff', light: false },
+  ice: { name: 'Ice', note: 'Pale blue and ink', preview: ['#dcebf1', '#f0f7f8', '#256586'], background: '#dcebf1', land: '#f0f7f8', cover: '#d1e7dc', water: '#a3d3e8', roadEdge: '#b9cbd2', railEdge: '#b9cbd2', outline: '#819aa4', label: '#173444', halo: '#f7fcfd', accent: '#075d87', light: true },
+  paper: { name: 'Paper', note: 'Warm grey and white', preview: ['#e7e8e3', '#f9f9f4', '#4d6877'], background: '#e7e8e3', land: '#f9f9f4', cover: '#dce9da', water: '#add9e5', roadEdge: '#c4c9c6', railEdge: '#c4c9c6', outline: '#899a98', label: '#253438', halo: '#ffffff', accent: '#16617b', light: true },
+  white: { name: 'Jet white', note: 'Bright white and crisp lines', preview: ['#ffffff', '#f4f7f8', '#164e6e'], background: '#ffffff', land: '#f4f7f8', cover: '#e3eee8', water: '#b5e0ef', roadEdge: '#b9c7cb', railEdge: '#b9c7cb', outline: '#81949d', label: '#172d37', halo: '#ffffff', accent: '#07567d', light: true },
+};
+function savedMapTheme() {
+  try { const value = localStorage.getItem(MAP_THEME_KEY); return Object.hasOwn(mapThemes, value) ? value : 'original'; }
+  catch { return 'original'; }
+}
 const placeGroups = [
   ['arts_and_entertainment', 'Arts & entertainment', '#dcb4f3'],
   ['community_and_government', 'Community & government', '#a9bdf3'],
@@ -101,6 +117,7 @@ const buildingClasses = `agricultural allotment_house apartments barn beach_hut 
 buildingClasses.push(['other', 'Other or unrecorded']);
 
 const state = {
+  mapTheme: savedMapTheme(),
   selected: Object.fromEntries(Object.entries(groups).map(([key, group]) => [key, new Set(key === 'facilities' ? [] : group.items.map(item => item[0]))])),
   selectedBuildingClasses: new Set(buildingClasses.map(item => item[0])),
   options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: false, bathymetry: false, landPoints: false, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: false, connectors: false, ferries: true, buildingParts: false, roofDetails: true },
@@ -116,6 +133,7 @@ const state = {
 };
 
 let map;
+let activeRelease;
 let searchMarker;
 let shapedRoofLayer;
 let roofTimer;
@@ -132,9 +150,42 @@ let taxonomyError = false;
 let taxonomyRequested = false;
 let taxonomyPath = [];
 
+function mixHex(a, b, amount) {
+  const channels = [1, 3, 5].map(index => Math.round(parseInt(a.slice(index, index + 2), 16) * (1 - amount) + parseInt(b.slice(index, index + 2), 16) * amount));
+  return `#${channels.map(value => value.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function featureColor(hex) {
+  const theme = mapThemes[state.mapTheme];
+  if (!theme.background) return hex;
+  if (/^#[0-9a-f]{3}$/i.test(hex)) hex = `#${[1, 2, 3].map(index => hex[index].repeat(2)).join('')}`;
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const tint = { black: .45, graphite: .45, slate: .70, midnight: .45, blueprint: .70 }[state.mapTheme];
+  return theme.light ? mixHex('#000000', hex, .43) : mixHex(hex, '#ffffff', tint);
+}
+
+function recordedTint() {
+  return mapThemes[state.mapTheme].light ? .43 : { black: .52, graphite: .62, slate: .77, midnight: .59, blueprint: .77 }[state.mapTheme];
+}
+
+function recordedHexColor(hex) {
+  if (!mapThemes[state.mapTheme].background) return hex;
+  if (/^#[0-9a-f]{3}$/i.test(hex)) hex = `#${[1, 2, 3].map(index => hex[index].repeat(2)).join('')}`;
+  return mapThemes[state.mapTheme].light ? mixHex('#000000', hex, recordedTint()) : mixHex(hex, '#ffffff', recordedTint());
+}
+
+function recordedFeatureColor(value, fallback) {
+  const theme = mapThemes[state.mapTheme];
+  if (!theme.background) return ['to-color', value];
+  const amount = theme.light ? recordedTint() : 1 - recordedTint();
+  const offset = theme.light ? 0 : 255 * (1 - amount);
+  return ['let', 'channels', ['to-rgba', ['to-color', value, fallback]],
+    ['rgba', ...[0, 1, 2].map(index => ['+', ['*', ['at', index, ['var', 'channels']], amount], offset]), 1]];
+}
+
 function colorExpression(groupKey, property = 'class') {
   const entries = groups[groupKey].items.filter(item => item[0] !== 'unknown');
-  return ['match', ['coalesce', ['get', property], 'unknown'], ...entries.flatMap(item => [item[0], item[2]]), groups[groupKey].items.at(-1)[2]];
+  return ['match', ['coalesce', ['get', property], 'unknown'], ...entries.flatMap(item => [item[0], featureColor(item[2])]), featureColor(groups[groupKey].items.at(-1)[2])];
 }
 
 function selectionExpression(groupKey, value) {
@@ -168,7 +219,7 @@ function waterFilter() {
 }
 
 function placeColor() {
-  return ['match', ['get', '__group'], ...placeGroups.flatMap(group => [group[0], group[2]]), '#c9ea77'];
+  return ['match', ['get', '__group'], ...placeGroups.flatMap(group => [group[0], featureColor(group[2])]), featureColor('#c9ea77')];
 }
 
 function buildingFilter() {
@@ -233,14 +284,14 @@ const facadeMaterials = [
 ];
 function buildingFunctionColor(part = false) {
   return part
-    ? ['match', partCategory(), ...groups.buildings.items.filter(item => item[0] !== 'unknown').flatMap(item => [item[0], item[2]]), '#718481']
+    ? ['match', partCategory(), ...groups.buildings.items.filter(item => item[0] !== 'unknown').flatMap(item => [item[0], featureColor(item[2])]), featureColor('#718481')]
     : colorExpression('buildings', 'subtype');
 }
 
 function buildingColor(part = false) {
   const functionColor = buildingFunctionColor(part);
-  if (state.buildingColor === 'facade_color') return ['case', ['has', 'facade_color'], ['to-color', ['get', 'facade_color']], functionColor];
-  if (state.buildingColor === 'facade_material') return ['match', ['get', 'facade_material'], ...facadeMaterials.flat(), functionColor];
+  if (state.buildingColor === 'facade_color') return ['case', ['has', 'facade_color'], recordedFeatureColor(['get', 'facade_color'], functionColor), functionColor];
+  if (state.buildingColor === 'facade_material') return ['match', ['get', 'facade_material'], ...facadeMaterials.flatMap(([name, color]) => [name, featureColor(color)]), functionColor];
   return functionColor;
 }
 
@@ -297,11 +348,67 @@ function buildStyle(release) {
       { id: 'facility-points', type: 'circle', source: 'base', 'source-layer': 'infrastructure', filter: ['all', ['==', ['geometry-type'], 'Point'], selectionFilter('facilities', 'subtype')], paint: { 'circle-color': colorExpression('facilities', 'subtype'), 'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2, 16, 4.8], 'circle-stroke-color': '#142527', 'circle-stroke-width': 1.2 } },
       { id: 'places-fetch', type: 'circle', source: 'places', 'source-layer': 'place', layout: { visibility: 'none' }, paint: { 'circle-radius': 0, 'circle-opacity': 0 } },
       { id: 'places', type: 'circle', source: 'place-results', layout: { visibility: 'none' }, paint: { 'circle-color': placeColor(), 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 4, 18, 6], 'circle-stroke-color': '#112326', 'circle-stroke-width': 1.5 } },
-      { id: 'addresses', type: 'circle', source: 'addresses', 'source-layer': 'address', minzoom: 15, layout: { visibility: 'none' }, paint: { 'circle-color': '#edb5bd', 'circle-radius': 2.6, 'circle-opacity': 0.78 } },
+      { id: 'addresses', type: 'circle', source: 'addresses', 'source-layer': 'address', minzoom: 15, layout: { visibility: 'none' }, paint: { 'circle-color': '#edb5bd', 'circle-radius': 2.6, 'circle-opacity': 0.78, 'circle-stroke-color': '#112326', 'circle-stroke-width': 0 } },
       { id: 'division-labels', type: 'symbol', source: 'divisions', 'source-layer': 'division', layout: { 'text-field': ['coalesce', ['get', '@name'], ''], 'text-font': FONT, 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 11, 12, 13], 'text-letter-spacing': 0.06 }, paint: { 'text-color': '#c4d5c9', 'text-halo-color': '#1b3030', 'text-halo-width': 1.7 } },
       { id: 'place-labels', type: 'symbol', source: 'place-results', minzoom: 15, layout: { visibility: 'none', 'text-field': ['get', '__name'], 'text-font': FONT, 'text-size': 10, 'text-offset': [0, 1.1], 'text-max-width': 10 }, paint: { 'text-color': '#e8e7cf', 'text-halo-color': '#203030', 'text-halo-width': 1.4 } },
     ],
   };
+}
+
+function themedStyle(release) {
+  const style = buildStyle(release);
+  const p = mapThemes[state.mapTheme];
+  if (!p.background) return style;
+  const layers = Object.fromEntries(style.layers.map(layer => [layer.id, layer.paint]));
+  const paint = (id, values) => Object.assign(layers[id], values);
+  const category = (key, property = 'class') => colorExpression(key, property);
+  const waterColor = mixHex(p.water, p.accent, p.light ? .12 : .32);
+  const landHighlight = mixHex(p.cover, p.label, p.light ? .08 : .13);
+  paint('background', { 'background-color': p.background });
+  paint('land', { 'fill-color': p.land });
+  paint('land-cover', { 'fill-color': ['match', ['get', 'subtype'], 'tree', p.cover, 'shrub', mixHex(p.cover, p.land, .18), 'grass', landHighlight, 'cropland', mixHex(p.cover, p.land, .36), p.cover], 'fill-opacity': p.light ? .74 : .55 });
+  paint('land-use', { 'fill-color': p.cover, 'fill-opacity': p.light ? .48 : .34 });
+  paint('land-points', { 'circle-color': p.accent, 'circle-stroke-color': p.land });
+  paint('land-lines', { 'line-color': p.accent });
+  paint('land-detail-labels', { 'text-color': p.label, 'text-halo-color': p.halo });
+  paint('land-use-points', { 'circle-color': landHighlight });
+  paint('land-use-lines', { 'line-color': landHighlight });
+  paint('division-areas', { 'fill-color': p.accent, 'fill-opacity': p.light ? .12 : .10 });
+  paint('bathymetry', { 'fill-color': ['interpolate', ['linear'], ['to-number', ['get', 'depth'], 0], 0, p.water, 500, mixHex(p.water, p.background, .15), 2000, mixHex(p.water, p.background, .32), 6000, mixHex(p.water, p.background, .52)] });
+  paint('water-fill', { 'fill-color': ['match', ['get', 'subtype'], 'ocean', p.water, 'river', waterColor, 'stream', waterColor, 'canal', waterColor, 'lake', p.water, 'reservoir', p.water, p.water] });
+  paint('water-lines', { 'line-color': category('water', 'subtype') });
+  paint('water-points', { 'circle-color': p.accent, 'circle-stroke-color': p.roadEdge });
+  for (const id of ['water-body-labels', 'waterway-labels']) paint(id, { 'text-color': p.label, 'text-halo-color': p.halo });
+  paint('division-boundaries', { 'line-color': p.outline, 'line-opacity': p.light ? .8 : .7 });
+  paint('road-casing', { 'line-color': p.roadEdge });
+  paint('roads', { 'line-color': category('roads') });
+  paint('ferries', { 'line-color': p.accent });
+  paint('rail-casing', { 'line-color': p.railEdge });
+  paint('rail', { 'line-color': category('rail') });
+  paint('connectors', { 'circle-color': p.accent, 'circle-stroke-color': p.roadEdge });
+  paint('road-labels', { 'text-color': p.label, 'text-halo-color': p.halo });
+  paint('building-footprints', { 'fill-color': buildingColor(), 'fill-outline-color': p.outline });
+  paint('building-part-footprints', { 'fill-color': mixHex(p.land, p.label, p.light ? .24 : .5), 'fill-outline-color': p.outline });
+  for (const id of ['building-extrusions', 'building-shaped-walls']) paint(id, { 'fill-extrusion-color': buildingColor() });
+  for (const id of ['building-part-extrusions', 'building-part-shaped-walls']) paint(id, { 'fill-extrusion-color': buildingColor(true) });
+  paint('facility-areas', { 'fill-color': category('facilities', 'subtype'), 'fill-outline-color': p.outline, 'fill-opacity': p.light ? .65 : .54 });
+  paint('facility-lines', { 'line-color': category('facilities', 'subtype') });
+  paint('facility-points', { 'circle-color': category('facilities', 'subtype'), 'circle-stroke-color': p.roadEdge, 'circle-stroke-width': 1.5 });
+  paint('places', { 'circle-color': placeColor(), 'circle-stroke-color': p.roadEdge, 'circle-stroke-width': 1.8 });
+  paint('addresses', { 'circle-color': featureColor('#edb5bd'), 'circle-opacity': 1, 'circle-stroke-color': p.roadEdge, 'circle-stroke-width': 1 });
+  for (const id of ['division-labels', 'place-labels']) paint(id, { 'text-color': p.label, 'text-halo-color': p.halo });
+  return style;
+}
+
+function applyMapTheme() {
+  if (!styleLoaded || !activeRelease) return;
+  for (const layer of themedStyle(activeRelease).layers) {
+    if (!map.getLayer(layer.id)) continue;
+    for (const [property, value] of Object.entries(layer.paint || {})) {
+      if (property.endsWith('-color') || ['land-cover', 'land-use', 'division-areas', 'division-boundaries', 'facility-areas', 'addresses'].includes(layer.id) && property.endsWith('-opacity') || property === 'circle-stroke-width') map.setPaintProperty(layer.id, property, value);
+    }
+  }
+  if (shapedRoofLayer) scheduleRoofUpdate();
 }
 
 function setVisibility(ids, visible) {
@@ -391,7 +498,7 @@ function placeControlsMarkup() {
       </div>
       <div class="places-section"><h3>CATEGORY FILTERS</h3>
         <p class="control-explainer compact">Select a group or browse specific categories. These filters work together.</p>
-        <div id="place-groups" class="place-groups">${placeGroups.map(([id, label, color]) => `<button type="button" data-place-group="${id}" style="--group-color:${color}">${label}</button>`).join('')}</div>
+        <div id="place-groups" class="place-groups">${placeGroups.map(([id, label, color]) => `<button type="button" data-place-group="${id}" style="--group-color:${featureColor(color)}">${label}</button>`).join('')}</div>
         <div class="taxonomy-head"><strong>Browse categories</strong><span id="taxonomy-count">Loading…</span></div>
         <input id="place-taxonomy-search" type="search" placeholder="Search all 2,302 categories…" autocomplete="off" aria-label="Search place categories">
         <div id="taxonomy-selected" class="selected-categories"></div>
@@ -425,7 +532,7 @@ function buildControls() {
         <div class="item-grid">${waterClasses.map(value => `<label class="layer-item"><input type="checkbox" data-water-class value="${value}"><span>${humanize(value)}</span></label>`).join('')}</div>
       </details>`,
   };
-  const layerItems = (key, items) => `<div class="item-grid">${items.map(([value, label, color]) => `<label class="layer-item"><span class="swatch" style="background:${color}"></span><input type="checkbox" data-group="${key}" value="${value}" ${state.selected[key].has(value) ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>`;
+  const layerItems = (key, items) => `<div class="item-grid">${items.map(([value, label, color]) => `<label class="layer-item"><span class="swatch" style="background:${featureColor(color)}"></span><input type="checkbox" data-group="${key}" value="${value}" ${state.selected[key].has(value) ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>`;
   const html = Object.fromEntries(['buildings', 'water', 'facilities'].map(key => {
     const group = groups[key];
     return [key, `
@@ -456,7 +563,17 @@ function buildControls() {
       <div class="transport-section"><div class="transport-heading"><strong>OTHER NETWORKS</strong></div><div class="card-options">${optionMarkup('ferries', 'Ferry routes', true)}${optionMarkup('connectors', 'Road connectors (zoom 15+)', true)}</div></div>
     </div>
   </section>`;
-  document.getElementById('layer-controls').innerHTML = `${html.buildings}${transportation}${html.water}${html.facilities}
+  const appearance = `<section class="layer-card collapsed" data-card="appearance">
+    <button class="layer-card-head" type="button" data-collapse="appearance" aria-expanded="false">
+      <span class="layer-icon">◐</span><span class="layer-card-title">Map appearance<span class="layer-card-sub">Black, white, blue and everything between</span></span><span class="card-chevron">⌄</span>
+    </button>
+    <div class="layer-card-body"><p class="appearance-help">Choose a palette for terrain, streets, buildings, labels and points of interest.</p>
+      <div class="appearance-grid" role="radiogroup" aria-label="Map colour palette">
+        ${Object.entries(mapThemes).map(([id, theme]) => `<label class="appearance-option"><input type="radio" name="map-theme" value="${id}" data-map-theme ${state.mapTheme === id ? 'checked' : ''}><span class="appearance-preview" style="--preview-bg:${theme.preview[0]};--preview-land:${theme.preview[1]};--preview-accent:${theme.preview[2]}" aria-hidden="true"><i></i><b></b><em></em></span><span class="appearance-name">${theme.name}</span><small>${theme.note}</small></label>`).join('')}
+      </div>
+    </div>
+  </section>`;
+  document.getElementById('layer-controls').innerHTML = `${appearance}${html.buildings}${transportation}${html.water}${html.facilities}
     <section class="layer-card places-entry" data-card="places">
       <button class="layer-card-head" type="button" data-open-places aria-controls="places-panel" aria-expanded="false">
         <span class="layer-icon">◉</span><span class="layer-card-title">Places discovery<span class="layer-card-sub">Find places and browse categories</span></span>
@@ -839,6 +956,21 @@ function bindControls() {
   });
   controls.addEventListener('change', event => {
     const input = event.target;
+    if (input.dataset.mapTheme !== undefined) {
+      state.mapTheme = input.value;
+      try { localStorage.setItem(MAP_THEME_KEY, state.mapTheme); } catch { /* private browsing */ }
+      applyMapTheme();
+      controls.querySelectorAll('.layer-item .swatch').forEach(swatch => {
+        const color = swatch.closest('.layer-item').querySelector('input[data-group]');
+        const entry = groups[color.dataset.group].items.find(item => item[0] === color.value);
+        swatch.style.background = featureColor(entry[2]);
+      });
+      controls.querySelectorAll('[data-place-group]').forEach(button => {
+        const entry = placeGroups.find(group => group[0] === button.dataset.placeGroup);
+        button.style.setProperty('--group-color', featureColor(entry[2]));
+      });
+      return;
+    }
     if (input.dataset.placeCategory !== undefined) {
       input.checked ? state.placeCategories.add(input.dataset.placeCategory) : state.placeCategories.delete(input.dataset.placeCategory);
       renderTaxonomy(); showPlacesForFilter(); return;
@@ -1421,7 +1553,7 @@ function categorySelected(category, buildingClass) {
 
 function roofPaintHex(properties, parent) {
   const category = parent?.subtype || properties.subtype || 'unknown';
-  return groups.buildings.items.find(item => item[0] === category)?.[2] || '#718481';
+  return featureColor(groups.buildings.items.find(item => item[0] === category)?.[2] || '#718481');
 }
 
 // ---------------------------------------------------------------------------
@@ -1858,13 +1990,13 @@ function roofSignature(geometry) {
 }
 
 function wallPaintHex(p, parent) {
-  if (state.buildingColor === 'facade_color' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.facade_color || '')) return p.facade_color;
-  if (state.buildingColor === 'facade_material') { const found = facadeMaterials.find(item => item[0] === p.facade_material); if (found) return found[1]; }
+  if (state.buildingColor === 'facade_color' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.facade_color || '')) return recordedHexColor(p.facade_color);
+  if (state.buildingColor === 'facade_material') { const found = facadeMaterials.find(item => item[0] === p.facade_material); if (found) return featureColor(found[1]); }
   return roofPaintHex(p, parent);
 }
 
 function roofColorHex(p, parent) {
-  if (state.buildingColor !== 'function' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.roof_color || '')) return p.roof_color;
+  if (state.buildingColor !== 'function' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.roof_color || '')) return recordedHexColor(p.roof_color);
   return wallPaintHex(p, parent);
 }
 
@@ -2200,6 +2332,7 @@ async function main() {
   buildControls(); bindControls(); renderTaxonomy();
   if (!globalThis.pmtiles?.Protocol) { setStatus('PMTiles library could not load. Check your connection.'); return; }
   const release = cachedRelease();
+  activeRelease = release;
   const releaseDate = document.getElementById('release-date');
   const releaseDay = release.slice(0, 10);
   releaseDate.dateTime = releaseDay;
@@ -2210,7 +2343,7 @@ async function main() {
   maplibregl.addProtocol('pmtiles', protocol.tile);
   map = new maplibregl.Map({
     container: 'map',
-    style: buildStyle(release),
+    style: themedStyle(release),
     center: cities['new-york'].center,
     zoom: cities['new-york'].zoom,
     pitch: 0,

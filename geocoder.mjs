@@ -61,7 +61,7 @@ function cityHit(city) {
   const area = [city.admin, city.country].filter(part => part && part !== city.name);
   const title = city.local || city.name;
   const kind = city.code === 'PPLC' ? 'Capital' : city.code === 'PPLX' ? 'District' : city.population >= 100000 ? 'City' : 'Town';
-  return { title, subtitle: [kind, area.join(', ')].filter(Boolean).join(' · '), lat: city.lat, lng: city.lng, kind: 'city' };
+  return { title, subtitle: [kind, area.join(', ')].filter(Boolean).join(' · '), lat: city.lat, lng: city.lng, kind: 'city', attribution: 'Data from Bamwor' };
 }
 
 export function searchCityIndex(index, query, limit = 8) {
