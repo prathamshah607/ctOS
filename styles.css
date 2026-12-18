@@ -366,7 +366,6 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .view-metadata dd{margin:0;color:#eee;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
 .view-metadata time{font:inherit}
 .feature-prompt{margin:12px 0 0!important;padding-top:10px;border-top:1px solid #666;color:#bbb!important;font-size:11px!important;line-height:1.4!important;max-width:none!important}
-.sidebar-intro .site-heading{font-size:15px;line-height:1.3;letter-spacing:0;text-transform:none;margin:14px 0 0}
 .map-status{left:auto;right:20px;top:70px}
 @media(max-width:760px){.map-status{right:11px;top:61px}}
 
