@@ -764,7 +764,21 @@ function bindMapSearch() {
     const center = [hit.lng, hit.lat];
     map.flyTo({ center, zoom: hit.zoom || (hit.kind === 'coordinates' ? 15 : 13.5), pitch: state.threeD ? 52 : 0, essential: true });
     searchMarker?.remove();
-    searchMarker = new maplibregl.Marker({ color: '#c9ea77' }).setLngLat(center).addTo(map);
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'search-marker-remove';
+    removeButton.setAttribute('aria-label', 'Remove map marker');
+    removeButton.title = 'Remove marker';
+    removeButton.innerHTML = '<svg viewBox="0 0 27 41" aria-hidden="true"><path fill="#c9ea77" d="M13.5 0C6.04 0 0 6.04 0 13.5 0 23.4 13.5 41 13.5 41S27 23.4 27 13.5C27 6.04 20.96 0 13.5 0Z"/><path d="m9.5 9.5 8 8m0-8-8 8" fill="none" stroke="#111" stroke-width="3" stroke-linecap="round"/></svg>';
+    removeButton.addEventListener('pointerdown', event => event.stopPropagation());
+    removeButton.addEventListener('mousedown', event => event.stopPropagation());
+    removeButton.addEventListener('touchstart', event => event.stopPropagation(), { passive: true });
+    removeButton.addEventListener('click', event => {
+      event.stopPropagation();
+      searchMarker?.remove();
+      searchMarker = undefined;
+    });
+    searchMarker = new maplibregl.Marker({ element: removeButton, anchor: 'bottom' }).setLngLat(center).addTo(map);
     input.value = '';
     show(false);
     const sidebar = document.getElementById('sidebar');
@@ -987,6 +1001,384 @@ function parseProperty(value) {
   return value;
 }
 
+function placeList(value) {
+  const parsed = parseProperty(value);
+  return Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+}
+
+function placeAddressLines(address) {
+  if (typeof address === 'string') return [address];
+  if (!address || typeof address !== 'object') return [];
+  const street = address.freeform || '';
+  const region = address.region?.replace(/^([A-Z]{2})-/, '') || '';
+  const locality = [address.locality, region].filter(Boolean).join(', ');
+  const cityLine = [locality, address.postcode].filter(Boolean).join(' ');
+  return [street, cityLine, address.country].filter(Boolean);
+}
+
+function placePercent(value) {
+  const score = Number(value);
+  return value === null || value === undefined || value === '' || !Number.isFinite(score) || score < 0 || score > 1
+    ? null : Math.round(score * 1000) / 10;
+}
+
+function renderPlaceInspector(properties, content) {
+  const element = (tag, className, value) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (value !== undefined) node.textContent = value;
+    return node;
+  };
+  const section = title => {
+    const node = element('section', 'place-detail-section');
+    node.append(element('h3', 'place-detail-heading', title));
+    content.append(node);
+    return node;
+  };
+  const empty = (target, message) => target.append(element('p', 'place-detail-empty', message));
+  const taxonomy = parseProperty(properties.taxonomy) || {};
+  const primary = taxonomy.primary || properties.basic_category;
+  const summary = element('div', 'place-summary');
+  summary.append(element('span', 'place-summary-label', 'PLACE'));
+  if (primary) summary.append(element('strong', 'place-summary-category', humanize(primary)));
+  if (properties.operating_status) summary.append(element('span', 'place-status', humanize(properties.operating_status)));
+  content.append(summary);
+
+  const categories = section('Taxonomy');
+  if (Array.isArray(taxonomy.hierarchy) && taxonomy.hierarchy.length) {
+    const path = element('div', 'place-taxonomy-path');
+    taxonomy.hierarchy.forEach((category, index) => {
+      if (index) path.append(element('span', 'place-taxonomy-chevron', '›'));
+      path.append(element('span', index === taxonomy.hierarchy.length - 1 ? 'place-taxonomy-current' : '', humanize(category)));
+    });
+    categories.append(path);
+  } else if (primary) {
+    categories.append(element('div', 'place-taxonomy-path', humanize(primary)));
+  } else empty(categories, 'No category is listed for this place.');
+  const alternates = placeList(taxonomy.alternates).filter(value => typeof value === 'string');
+  if (alternates.length) {
+    categories.append(element('div', 'place-detail-label', 'Also classified as'));
+    const chips = element('div', 'place-chip-list');
+    alternates.forEach(category => chips.append(element('span', 'place-chip', humanize(category))));
+    categories.append(chips);
+  }
+
+  const addressSection = section('Address');
+  const addresses = placeList(properties.addresses).map(placeAddressLines).filter(lines => lines.length);
+  if (addresses.length) addresses.forEach(lines => {
+    const address = element('address', 'place-address');
+    lines.forEach(line => address.append(element('span', '', line)));
+    addressSection.append(address);
+  });
+  else empty(addressSection, 'No address is listed for this place.');
+
+  const socialsSection = section('Socials');
+  let linkCount = 0;
+  for (const [label, value] of [['Website', properties.websites], ['Social', properties.socials]]) {
+    for (const raw of placeList(value)) {
+      if (typeof raw !== 'string') continue;
+      let url;
+      try { url = new URL(raw); } catch { continue; }
+      if (!['http:', 'https:'].includes(url.protocol)) continue;
+      const link = element('a', 'place-social-link');
+      link.href = url.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.append(element('span', 'place-social-type', label));
+      link.append(element('span', 'place-social-url', `${url.hostname.replace(/^www\./, '')}${url.pathname === '/' ? '' : url.pathname}`));
+      link.append(element('span', 'place-social-arrow', '↗'));
+      socialsSection.append(link);
+      linkCount++;
+    }
+  }
+  if (!linkCount) empty(socialsSection, 'No social links or website are listed.');
+
+  const confidenceSection = section('Confidence');
+  const percent = placePercent(properties.confidence);
+  if (percent === null) empty(confidenceSection, 'No existence confidence is available.');
+  else {
+    const score = element('div', 'place-confidence-score');
+    score.append(element('strong', '', `${percent.toFixed(1)}%`));
+    score.append(element('span', '', 'Existence confidence'));
+    confidenceSection.append(score);
+    const meter = element('div', 'place-confidence-meter');
+    meter.setAttribute('role', 'meter');
+    meter.setAttribute('aria-label', 'Existence confidence');
+    meter.setAttribute('aria-valuemin', '0');
+    meter.setAttribute('aria-valuemax', '100');
+    meter.setAttribute('aria-valuenow', String(percent));
+    const fill = element('span');
+    fill.style.width = `${percent}%`;
+    meter.append(fill);
+    confidenceSection.append(meter);
+  }
+
+  inspectorSources(properties, content);
+}
+
+function inspectorElement(tag, className, value) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (value !== undefined) node.textContent = String(value);
+  return node;
+}
+
+function inspectorSection(content, title) {
+  const node = inspectorElement('section', 'place-detail-section');
+  node.append(inspectorElement('h3', 'place-detail-heading', title));
+  content.append(node);
+  return node;
+}
+
+function inspectorFact(target, label, value) {
+  if (value === null || value === undefined || value === '') return false;
+  const row = inspectorElement('div', 'feature-fact');
+  row.append(inspectorElement('span', 'feature-fact-label', label));
+  row.append(inspectorElement('strong', 'feature-fact-value', value));
+  target.append(row);
+  return true;
+}
+
+function inspectorSources(properties, content) {
+  const section = inspectorSection(content, 'Sources');
+  const sources = placeList(properties.sources).filter(source => source && typeof source === 'object');
+  if (!sources.length) section.append(inspectorElement('p', 'place-detail-empty', 'No source details are available in this tile.'));
+  sources.forEach(source => {
+    const card = inspectorElement('div', 'place-source-card');
+    const provider = source.provider || source.dataset || source.resource || 'Unspecified source';
+    card.append(inspectorElement('strong', 'place-source-name', humanize(provider)));
+    const meta = [source.resource && source.resource !== provider ? humanize(source.resource) : '',
+      source.property ? `Field: ${humanize(source.property)}` : '',
+      source.update_time ? `Updated ${String(source.update_time).slice(0, 10)}` : '',
+      source.license ? `License: ${source.license}` : ''].filter(Boolean);
+    if (meta.length) card.append(inspectorElement('span', 'place-source-meta', meta.join(' · ')));
+    section.append(card);
+  });
+}
+
+function inspectorStructuredValue(target, raw, depth = 0) {
+  const value = parseProperty(raw);
+  if (depth > 5) { target.append(inspectorElement('span', 'feature-data-value', 'More nested data')); return; }
+  if (Array.isArray(value)) {
+    if (!value.length) { target.append(inspectorElement('span', 'feature-data-value', 'None')); return; }
+    const list = inspectorElement('ol', 'feature-data-list');
+    value.forEach(item => {
+      const entry = inspectorElement('li');
+      inspectorStructuredValue(entry, item, depth + 1);
+      list.append(entry);
+    });
+    target.append(list);
+  } else if (value && typeof value === 'object') {
+    const group = inspectorElement('div', 'feature-data-group');
+    Object.entries(value).forEach(([key, item]) => {
+      if (item === null || item === undefined || item === '') return;
+      const row = inspectorElement('div', 'feature-data-row');
+      row.append(inspectorElement('span', 'feature-data-key', humanize(key)));
+      const detail = inspectorElement('div', 'feature-data-detail');
+      inspectorStructuredValue(detail, item, depth + 1);
+      row.append(detail);
+      group.append(row);
+    });
+    target.append(group);
+  } else target.append(inspectorElement('span', 'feature-data-value', typeof value === 'boolean' ? value ? 'Yes' : 'No' : value));
+}
+
+function inspectorAllFields(properties, feature, content) {
+  const details = inspectorElement('details', 'feature-all-fields');
+  details.append(inspectorElement('summary', '', 'All tile attributes'));
+  const fields = { ...properties };
+  if (fields.id === undefined && feature.id !== undefined) fields.id = feature.id;
+  Object.entries(fields).forEach(([key, value]) => {
+    if (key.startsWith('__') || key === '@name' || value === null || value === undefined || value === '') return;
+    const row = inspectorElement('div', 'feature-data-row');
+    row.append(inspectorElement('span', 'feature-data-key', humanize(key)));
+    const detail = inspectorElement('div', 'feature-data-detail');
+    inspectorStructuredValue(detail, value);
+    row.append(detail);
+    details.append(row);
+  });
+  content.append(details);
+}
+
+function inspectorRelatedSegments(connectorId) {
+  if (!map?.querySourceFeatures || !connectorId) return [];
+  let features;
+  try { features = map.querySourceFeatures('transportation', { sourceLayer: 'segment' }); }
+  catch { return []; }
+  const seen = new Set();
+  return features.filter(feature => {
+    const id = feature.properties?.id || feature.id;
+    if (seen.has(id)) return false;
+    if (!placeList(feature.properties?.connectors).some(item => item?.connector_id === connectorId)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+function renderSegmentInspector(properties, content) {
+  const kind = properties.subtype || 'transportation';
+  const summary = inspectorElement('div', 'place-summary');
+  summary.append(inspectorElement('span', 'place-summary-label', humanize(kind).toUpperCase()));
+  if (properties.class) summary.append(inspectorElement('strong', 'place-summary-category', humanize(properties.class)));
+  if (properties.subclass) summary.append(inspectorElement('span', 'place-status', humanize(properties.subclass)));
+  content.append(summary);
+
+  const line = inspectorSection(content, kind === 'rail' ? 'Rail line & route' : kind === 'road' ? 'Road & route' : 'Line & route');
+  const names = parseProperty(properties.names) || {};
+  inspectorFact(line, 'Line name', properties['@name'] || names.primary);
+  inspectorFact(line, 'Mode', humanize(kind));
+  inspectorFact(line, 'Class', properties.class && humanize(properties.class));
+  const routes = placeList(properties.routes).filter(route => route && typeof route === 'object');
+  routes.forEach(route => {
+    const card = inspectorElement('div', 'feature-route-card');
+    card.append(inspectorElement('strong', '', route.name || route.ref || 'Route'));
+    const meta = [route.ref && route.name ? route.ref : '', route.network && humanize(route.network), route.symbol].filter(Boolean);
+    if (meta.length) card.append(inspectorElement('span', '', meta.join(' · ')));
+    line.append(card);
+  });
+  if (!names.primary && !properties['@name'] && !routes.length) line.append(inspectorElement('p', 'place-detail-empty', 'No line or route name is included in this tile.'));
+
+  const connections = inspectorSection(content, 'Connections');
+  const connectors = placeList(properties.connectors).filter(item => item && typeof item === 'object');
+  let connectorFeatures = [];
+  try { if (map?.querySourceFeatures) connectorFeatures = map.querySourceFeatures('transportation', { sourceLayer: 'connector' }); }
+  catch { /* Connector tiles may not be loaded yet. */ }
+  if (!connectors.length) connections.append(inspectorElement('p', 'place-detail-empty', 'No connector references are included in this tile.'));
+  else {
+    connections.append(inspectorElement('p', 'feature-section-intro', `${connectors.length} connection point${connectors.length === 1 ? '' : 's'} along this segment`));
+    connectors.forEach((connector, index) => {
+      const at = numberOrNull(connector.at);
+      const position = at === 0 ? 'Start' : at === 1 ? 'End' : at === null ? `Point ${index + 1}` : `${Math.round(at * 1000) / 10}% along line`;
+      const card = inspectorElement('div', 'feature-connector-card');
+      card.append(inspectorElement('strong', '', position));
+      if (connector.connector_id) card.append(inspectorElement('span', 'feature-ref', connector.connector_id));
+      const linked = connectorFeatures.find(feature => (feature.properties?.id || feature.id) === connector.connector_id);
+      if (linked) {
+        const button = inspectorElement('button', 'feature-connector-open', 'View connector ↗');
+        button.type = 'button';
+        button.addEventListener('click', () => showInspector(linked));
+        card.append(button);
+      }
+      connections.append(card);
+    });
+  }
+
+  const flags = [...placeList(properties.rail_flags), ...placeList(properties.road_flags)];
+  const surfaces = placeList(properties.road_surface);
+  const speedLimits = placeList(properties.speed_limits);
+  if (flags.length || surfaces.length || speedLimits.length || properties.subclass) {
+    const conditions = inspectorSection(content, 'Travel conditions');
+    inspectorFact(conditions, 'Subclass', properties.subclass && humanize(properties.subclass));
+    flags.forEach(rule => {
+      const values = typeof rule === 'string' ? [rule] : Array.isArray(rule?.values) ? rule.values : Array.isArray(rule) ? rule : [];
+      values.filter(value => typeof value === 'string').forEach(value => inspectorFact(conditions, 'Flag', humanize(value.replace(/^is_/, ''))));
+    });
+    surfaces.forEach(rule => inspectorFact(conditions, 'Surface', typeof rule === 'string' ? humanize(rule) : rule?.value && humanize(rule.value)));
+    speedLimits.forEach(rule => {
+      const speed = rule?.max_speed;
+      if (speed?.value !== undefined) inspectorFact(conditions, 'Maximum speed', `${speed.value} ${speed.unit || ''}`.trim());
+    });
+  }
+}
+
+function renderConnectorInspector(properties, feature, content) {
+  const summary = inspectorElement('div', 'place-summary');
+  summary.append(inspectorElement('span', 'place-summary-label', 'NETWORK CONNECTOR'));
+  summary.append(inspectorElement('strong', 'place-summary-category', 'Physical connection point'));
+  content.append(summary);
+  const section = inspectorSection(content, 'Connected lines');
+  const coordinates = feature.geometry?.type === 'Point' ? feature.geometry.coordinates : null;
+  if (Array.isArray(coordinates) && coordinates.length >= 2) inspectorFact(section, 'Location', `${Number(coordinates[1]).toFixed(5)}°, ${Number(coordinates[0]).toFixed(5)}°`);
+  const related = inspectorRelatedSegments(properties.id || feature.id);
+  if (!related.length) section.append(inspectorElement('p', 'place-detail-empty', 'No connected segments are loaded in the current map tiles.'));
+  related.forEach(segment => {
+    const name = segment.properties?.['@name'] || parseProperty(segment.properties?.names)?.primary || humanize(segment.properties?.class || segment.properties?.subtype || 'segment');
+    const button = inspectorElement('button', 'feature-related-link');
+    button.type = 'button';
+    button.append(inspectorElement('strong', '', name));
+    button.append(inspectorElement('span', '', [segment.properties?.subtype, segment.properties?.class].filter(Boolean).map(humanize).join(' · ')));
+    button.addEventListener('click', () => showInspector(segment));
+    section.append(button);
+  });
+}
+
+function renderOtherInspector(type, properties, feature, parent, content) {
+  if (type === 'segment') { renderSegmentInspector(properties, content); return; }
+  if (type === 'connector') { renderConnectorInspector(properties, feature, content); return; }
+  const summary = inspectorElement('div', 'place-summary');
+  summary.append(inspectorElement('span', 'place-summary-label', humanize(type).toUpperCase()));
+  const classification = properties.class || properties.subtype;
+  if (classification) summary.append(inspectorElement('strong', 'place-summary-category', humanize(classification)));
+  content.append(summary);
+
+  if (type === 'building' || type === 'building_part') {
+    const form = inspectorSection(content, type === 'building_part' ? 'Parent & structure' : 'Function & structure');
+    if (type === 'building_part') {
+      inspectorFact(form, 'Parent building', parseProperty(parent?.names)?.primary || properties.building_id);
+      inspectorFact(form, 'Parent function', parent?.subtype && humanize(parent.subtype));
+    } else {
+      inspectorFact(form, 'Function', properties.subtype && humanize(properties.subtype));
+      inspectorFact(form, 'Specific type', properties.class && humanize(properties.class));
+      inspectorFact(form, 'Detailed parts', properties.has_parts === undefined ? null : properties.has_parts === true || properties.has_parts === 'true' ? 'Yes' : 'No');
+    }
+    for (const [label, key, unit] of [['Height', 'height', 'm'], ['Above-ground floors', 'num_floors', ''], ['Underground floors', 'num_floors_underground', ''], ['Base height', 'min_height', 'm'], ['Start floor', 'min_floor', '']]) {
+      if (properties[key] !== undefined && properties[key] !== null) inspectorFact(form, label, `${properties[key]}${unit ? ` ${unit}` : ''}`);
+    }
+    if (properties.is_underground === true || properties.is_underground === 'true') inspectorFact(form, 'Placement', 'Entirely underground');
+    if (heightIsEstimated(properties)) inspectorFact(form, 'Drawn height', `${featureTop(properties).toFixed(1)} m · estimated`);
+    const roof = inspectorSection(content, 'Roof & facade');
+    let count = 0;
+    for (const [label, key, unit] of [['Roof shape', 'roof_shape', ''], ['Roof height', 'roof_height', ' m'], ['Roof direction', 'roof_direction', '°'], ['Roof orientation', 'roof_orientation', ''], ['Roof colour', 'roof_color', ''], ['Roof material', 'roof_material', ''], ['Facade colour', 'facade_color', ''], ['Facade material', 'facade_material', '']]) {
+      if (properties[key] !== undefined && properties[key] !== null && properties[key] !== '') count += Number(inspectorFact(roof, label, `${properties[key]}${unit}`));
+    }
+    if (!count) roof.append(inspectorElement('p', 'place-detail-empty', 'No roof or facade details are included in this tile.'));
+  } else if (type === 'infrastructure') {
+    const isTransit = properties.subtype === 'transit';
+    const section = inspectorSection(content, isTransit ? 'Stop & service' : 'Infrastructure');
+    inspectorFact(section, 'Type', properties.class && humanize(properties.class));
+    inspectorFact(section, 'Group', properties.subtype && humanize(properties.subtype));
+    inspectorFact(section, 'Height', properties.height !== undefined ? `${properties.height} m` : null);
+    inspectorFact(section, 'Surface', properties.surface && humanize(properties.surface));
+    const tags = parseProperty(properties.source_tags) || {};
+    if (isTransit) {
+      for (const [label, key] of [['Line or route', 'route_ref'], ['Stop reference', 'ref'], ['Operator', 'operator'], ['Network', 'network'], ['Local reference', 'local_ref']]) inspectorFact(section, label, tags[key]);
+      if (!tags.route_ref) section.append(inspectorElement('p', 'place-detail-empty', 'This stop has no direct line reference in the Overture infrastructure schema.'));
+    }
+  } else if (type === 'address') {
+    const section = inspectorSection(content, 'Postal address');
+    const street = [properties.number, properties.street].filter(Boolean).join(' ');
+    inspectorFact(section, 'Street address', street);
+    inspectorFact(section, 'Unit', properties.unit);
+    const levels = placeList(properties.address_levels).map(level => level?.value).filter(Boolean);
+    inspectorFact(section, 'Area', properties.postal_city || levels.reverse().join(', '));
+    inspectorFact(section, 'Postcode', properties.postcode);
+    inspectorFact(section, 'Country', properties.country);
+  } else if (type === 'division' || type === 'division_area' || type === 'division_boundary') {
+    const section = inspectorSection(content, type === 'division_boundary' ? 'Border & divisions' : 'Administrative area');
+    inspectorFact(section, 'Type', properties.subtype && humanize(properties.subtype));
+    inspectorFact(section, 'Class', properties.class && humanize(properties.class));
+    inspectorFact(section, 'Country', properties.country);
+    inspectorFact(section, 'Region', properties.region);
+    inspectorFact(section, 'Administrative level', properties.admin_level);
+    inspectorFact(section, 'Population', properties.population === undefined ? null : Number(properties.population).toLocaleString());
+    inspectorFact(section, 'Parent division', properties.parent_division_id || properties.division_id);
+    const sides = placeList(properties.division_ids);
+    if (sides.length) { inspectorFact(section, 'Left division', sides[0]); inspectorFact(section, 'Right division', sides[1]); }
+    if (properties.is_disputed === true || properties.is_disputed === 'true') inspectorFact(section, 'Boundary', 'Disputed or approximate');
+    if (properties.is_land === true || properties.is_land === 'true') inspectorFact(section, 'Extent', 'Land area');
+    if (properties.is_territorial === true || properties.is_territorial === 'true') inspectorFact(section, 'Extent', 'Territorial area');
+  } else {
+    const section = inspectorSection(content, type === 'bathymetry' ? 'Underwater terrain' : type === 'water' ? 'Water feature' : type === 'land_cover' ? 'Surface cover' : type === 'land_use' ? 'Land use' : 'Land & terrain');
+    inspectorFact(section, 'Type', properties.subtype && humanize(properties.subtype));
+    inspectorFact(section, 'Class', properties.class && humanize(properties.class));
+    inspectorFact(section, 'Depth', properties.depth !== undefined ? `${properties.depth} m` : null);
+    inspectorFact(section, 'Elevation', properties.elevation !== undefined ? `${properties.elevation} m` : null);
+    inspectorFact(section, 'Surface', properties.surface && humanize(properties.surface));
+    if (properties.is_intermittent !== undefined) inspectorFact(section, 'Intermittent', properties.is_intermittent === true || properties.is_intermittent === 'true' ? 'Yes' : 'No');
+    if (properties.is_salt !== undefined) inspectorFact(section, 'Salt water', properties.is_salt === true || properties.is_salt === 'true' ? 'Yes' : 'No');
+  }
+}
+
 function showInspector(feature) {
   const properties = feature.properties || {};
   const type = properties.__overture_type || feature.sourceLayer || feature.layer?.['source-layer'] || 'feature';
@@ -995,68 +1387,20 @@ function showInspector(feature) {
     : null;
   const rawName = parseProperty(properties.names);
   const parentName = parseProperty(parent?.names)?.primary;
-  const name = properties['@name'] || rawName?.primary || parentName || properties.name || parent?.class || properties.class || parent?.subtype || properties.subtype || (type === 'building_part' ? 'Building part' : 'Unnamed feature');
+  const addressName = type === 'address' ? [properties.number, properties.street].filter(Boolean).join(' ') : '';
+  const routeName = type === 'segment' ? placeList(properties.routes).find(route => route?.name)?.name : '';
+  const fallbackName = humanize(properties.class || properties.subtype || type);
+  const name = properties['@name'] || rawName?.primary || routeName || addressName || parentName || properties.name || parent?.class || parent?.subtype || fallbackName;
   document.getElementById('inspector-type').textContent = `${feature.source === 'place-results' ? 'places' : feature.source || 'OVERTURE'} / ${type}`.toUpperCase();
   document.getElementById('inspector-title').textContent = name;
   const content = document.getElementById('inspector-content');
   content.replaceChildren();
-  const addRow = (key, raw, target = content) => {
-    if (raw === null || raw === undefined || raw === '') return;
-    const value = parseProperty(raw);
-    const row = document.createElement('div'); row.className = 'detail-row';
-    const label = document.createElement('div'); label.className = 'detail-key'; label.textContent = key;
-    const detail = document.createElement('div'); detail.className = 'detail-value';
-    detail.textContent = typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
-    row.append(label, detail); target.append(row);
-  };
-  if (type === 'building' || type === 'building_part') {
-    const heading = document.createElement('div'); heading.className = 'detail-heading'; heading.textContent = 'BUILDING FORM & USE'; content.append(heading);
-    if (type === 'building_part') {
-      addRow('Parent building', properties.building_id);
-      addRow('Parent function', parent?.subtype);
-      addRow('Parent type', parent?.class);
-    } else {
-      addRow('Function', properties.subtype);
-      addRow('Specific type', properties.class);
-      addRow('Has detailed parts', properties.has_parts);
-    }
-    for (const [label, key, unit] of [['Height', 'height', ' m'], ['Above-ground floors', 'num_floors', ''], ['Underground floors', 'num_floors_underground', ''], ['Base height', 'min_height', ' m'], ['Start floor', 'min_floor', '']]) {
-      if (properties[key] !== undefined && properties[key] !== null) addRow(label, `${properties[key]}${unit}`);
-    }
-    if (properties.is_underground === true || properties.is_underground === 'true') addRow('Underground', 'Entirely below ground (hidden in 3D)');
-    if (properties.level !== undefined && properties.level !== null) addRow('Level (z-order)', properties.level);
-    if (heightIsEstimated(properties)) addRow('Drawn height', `${featureTop(properties).toFixed(1)} m — estimated (Overture has no height for this feature)`);
-    const roofHeading = document.createElement('div'); roofHeading.className = 'detail-heading'; roofHeading.textContent = 'ROOF & FACADE'; content.append(roofHeading);
-    let surfaceCount = 0;
-    for (const [label, key, unit] of [['Roof shape', 'roof_shape', ''], ['Roof height', 'roof_height', ' m'], ['Roof direction', 'roof_direction', '°'], ['Roof orientation', 'roof_orientation', ''], ['Roof colour', 'roof_color', ''], ['Roof material', 'roof_material', ''], ['Facade colour', 'facade_color', ''], ['Facade material', 'facade_material', '']]) {
-      if (properties[key] === undefined || properties[key] === null || properties[key] === '') continue;
-      addRow(label, `${properties[key]}${unit}`);
-      surfaceCount++;
-    }
-    if (!surfaceCount) addRow('Surface details', 'No roof or facade attributes in this tile.');
-    const rawHeading = document.createElement('div'); rawHeading.className = 'detail-heading'; rawHeading.textContent = 'ALL TILE FIELDS'; content.append(rawHeading);
-  }
-  if (type === 'place') {
-    const heading = document.createElement('div'); heading.className = 'detail-heading'; heading.textContent = 'PLACE & CATEGORY'; content.append(heading);
-    const taxonomy = parseProperty(properties.taxonomy) || {};
-    addRow('Primary category', humanize(taxonomy.primary || properties.basic_category));
-    addRow('Category path', Array.isArray(taxonomy.hierarchy) ? taxonomy.hierarchy.map(humanize).join(' › ') : '');
-    addRow('Alternate categories', Array.isArray(taxonomy.alternates) ? taxonomy.alternates.map(humanize).join(', ') : '');
-    addRow('Operating status', properties.operating_status ? humanize(properties.operating_status) : '');
-    addRow('Existence confidence', properties.confidence);
-    const rawHeading = document.createElement('div'); rawHeading.className = 'detail-heading'; rawHeading.textContent = 'ALL TILE FIELDS'; content.append(rawHeading);
-  }
-  if (type === 'water' || type === 'bathymetry') {
-    const heading = document.createElement('div'); heading.className = 'detail-heading'; heading.textContent = 'WATER & TERRAIN'; content.append(heading);
-    addRow('Subtype', humanize(properties.subtype));
-    addRow('Specific class', humanize(properties.class));
-    addRow('Intermittent', properties.is_intermittent);
-    addRow('Salt water', properties.is_salt);
-    addRow('Depth', properties.depth === undefined ? '' : `${properties.depth} m`);
-    const rawHeading = document.createElement('div'); rawHeading.className = 'detail-heading'; rawHeading.textContent = 'ALL TILE FIELDS'; content.append(rawHeading);
-  }
-  const entries = [['id', properties.id || feature.id], ...Object.entries(properties).filter(([key]) => key !== 'id' && !key.startsWith('__'))];
-  for (const [key, raw] of entries) addRow(key, raw);
+  content.scrollTop = 0;
+  document.getElementById('inspector').classList.add('place-inspector');
+  if (type === 'place') renderPlaceInspector(properties, content);
+  else renderOtherInspector(type, properties, feature, parent, content);
+  if (type !== 'place') inspectorSources(properties, content);
+  inspectorAllFields(properties, feature, content);
   const note = document.createElement('p'); note.className = 'detail-note';
   note.textContent = 'Tile geometry and fields can be simplified at lower zooms. Zoom closer to inspect more detail.';
   content.append(note);

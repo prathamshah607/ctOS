@@ -1,0 +1,27 @@
+# Overture feature fields used by the explorer
+
+The map reads Overture's public PMTiles for all 15 feature types across six themes. The full schema allows more fields than a particular vector tile may contain. The inspector promotes the useful fields for each type and keeps every available tile property under **All tile attributes**. This inventory follows Overture's [schema reference](https://docs.overturemaps.org/schema/) and the [December 2026 release](https://docs.overturemaps.org/blog/2026/12/16/release-notes/).
+
+Every feature has an ID, geometry, theme, type, version, and optional sources and bounding box. A source item may contain dataset, provider, resource, property, record ID, update time, license, version, confidence, and a scoped range. These fields describe data provenance, not necessarily the feature's current status. See [SourceItem](https://docs.overturemaps.org/schema/reference/common/source_item/).
+
+| Theme / type | Fields the schema can provide beyond common fields | Inspector emphasis |
+| --- | --- | --- |
+| [places / place](https://docs.overturemaps.org/schema/reference/places/place/) | Names, brand, operating status, basic category, taxonomy hierarchy and alternates, existence confidence, addresses, websites, socials, emails, phones | Name, taxonomy, address, links, confidence, sources |
+| [transportation / segment](https://docs.overturemaps.org/schema/reference/transportation/segment/) | Subtype, class, names, connector IDs and positions, routes, level and subclass rules; roads can also have access restrictions, destinations, prohibited transitions, flags, surface, speed limits and width rules; rails can have rail flags | Line or road name, route, connector positions, travel conditions |
+| [transportation / connector](https://docs.overturemaps.org/schema/reference/transportation/connector/) | No type-specific properties | Segments in currently loaded tiles that reference its ID |
+| [base / infrastructure](https://docs.overturemaps.org/schema/reference/base/infrastructure/) | Class, subtype, height, surface, names, level, source tags, Wikidata | Infrastructure type; transit stops show available route, stop, operator and network source tags |
+| [base / land](https://docs.overturemaps.org/schema/reference/base/land/) | Class, subtype, elevation, surface, names, level, source tags, Wikidata | Land form and elevation |
+| [base / land_cover](https://docs.overturemaps.org/schema/reference/base/land_cover/) | Subtype, cartographic hints | Physical surface cover |
+| [base / land_use](https://docs.overturemaps.org/schema/reference/base/land_use/) | Class, subtype, elevation, surface, names, level, source tags, Wikidata | Human land use |
+| [base / water](https://docs.overturemaps.org/schema/reference/base/water/) | Class, subtype, intermittent and salt-water flags, level, names, source tags, Wikidata | Water classification and permanence |
+| [base / bathymetry](https://docs.overturemaps.org/schema/reference/base/bathymetry/) | Depth, cartographic hints | Underwater depth |
+| [buildings / building](https://docs.overturemaps.org/schema/reference/buildings/building/) | Function subtype and class, has-parts flag, names, level, height, floors, underground and base-height fields, roof and facade details | Function, size and 3D form |
+| [buildings / building_part](https://docs.overturemaps.org/schema/reference/buildings/building_part/) | Parent building ID, names, level, height, floors, underground and base-height fields, roof and facade details | Parent relationship, size and 3D form |
+| [divisions / division](https://docs.overturemaps.org/schema/reference/divisions/division/) | Names, subtype, class, country, region, hierarchy and parent, admin level, population, capitals, political perspectives, local type, norms, Wikidata, cartographic hints | Administrative identity and hierarchy |
+| [divisions / division_area](https://docs.overturemaps.org/schema/reference/divisions/division_area/) | Owning division ID, names, subtype, class, country, region, admin level, land and territorial flags | Area classification and owning division |
+| [divisions / division_boundary](https://docs.overturemaps.org/schema/reference/divisions/division_boundary/) | Subtype, class, IDs of divisions on either side, country, region, admin level, land and territorial flags, dispute and perspective details | Boundary type and adjacent divisions |
+| [addresses / address](https://docs.overturemaps.org/schema/reference/addresses/address/) | Street number and name, unit, postcode, postal city, country, ordered address levels | Postal address |
+
+**Transit relationship:** Overture places bus stops, platforms, and stations in `base/infrastructure`, where the schema has no direct line or connector reference. Some source tags may contain a route reference. A transportation connector has no line attributes of its own; segments refer to it through `connectors[].connector_id` and `connectors[].at`. See [infrastructure](https://docs.overturemaps.org/guides/base/infrastructure/) and [segments and connectors](https://docs.overturemaps.org/guides/transportation/segments-and-connectors/).
+
+**Tile scope:** The inspector can only show fields included in the selected PMTiles feature. The public tiles can simplify geometry or omit attributes at lower zooms; zooming in may expose more detail. See the [data limitations](../README.md#data-limitations).

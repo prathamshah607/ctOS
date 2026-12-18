@@ -112,6 +112,78 @@ test('place group, hierarchy, status, confidence and text filters combine', () =
   state.placeGroup = ''; state.placeStatus = ''; state.placeConfidence = 0; state.placeQuery = '';
 });
 
+test('place inspector formats serialized tile fields and rejects unsafe links', () => {
+  const makeNode = tagName => ({
+    tagName, children: [], style: {}, attributes: {}, textContent: '',
+    append(...children) { this.children.push(...children); },
+    setAttribute(name, value) { this.attributes[name] = value; },
+  });
+  document.createElement = makeNode;
+  context.URL = URL;
+  const content = makeNode('div');
+  evaluate('renderPlaceInspector')({
+    basic_category: 'education',
+    taxonomy: JSON.stringify({ primary: 'school', hierarchy: ['education', 'school'], alternates: ['community_center'] }),
+    addresses: JSON.stringify([{ freeform: '50-50 2nd St', locality: 'Long Island City', region: 'US-NY', postcode: '11101', country: 'US' }]),
+    websites: JSON.stringify(['https://example.org/visit']),
+    socials: JSON.stringify(['javascript:alert(1)', 'https://instagram.com/example']),
+    confidence: 0.936218,
+    sources: JSON.stringify([{ provider: 'meta', resource: 'meta', update_time: '2026-12-07T00:00:00Z' }]),
+  }, content);
+  const all = node => [node, ...node.children.flatMap(all)];
+  const nodes = all(content);
+  assert.deepEqual(nodes.filter(node => node.tagName === 'h3').map(node => node.textContent),
+    ['Taxonomy', 'Address', 'Socials', 'Confidence', 'Sources']);
+  assert.deepEqual(nodes.filter(node => node.tagName === 'address').flatMap(node => node.children.map(child => child.textContent)),
+    ['50-50 2nd St', 'Long Island City, NY 11101', 'US']);
+  assert.deepEqual(nodes.filter(node => node.tagName === 'a').map(node => node.href),
+    ['https://example.org/visit', 'https://instagram.com/example']);
+  assert.ok(nodes.some(node => node.textContent === '93.6%'));
+  assert.ok(nodes.some(node => node.textContent === 'Meta'));
+  assert.equal(nodes.some(node => node.textContent.includes('"provider"')), false);
+});
+
+test('segment, connector and transit stop inspectors prioritize their relationships', () => {
+  const makeNode = tagName => ({
+    tagName, children: [], style: {}, attributes: {}, textContent: '',
+    append(...children) { this.children.push(...children); },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    addEventListener() {},
+  });
+  document.createElement = makeNode;
+  const all = node => [node, ...node.children.flatMap(all)];
+  const connectorId = 'connector-1';
+  const segment = {
+    id: 'segment-1', sourceLayer: 'segment', properties: {
+      id: 'segment-1', subtype: 'rail', class: 'subway', '@name': 'Northern Line',
+      connectors: JSON.stringify([{ connector_id: connectorId, at: 0 }, { connector_id: 'connector-2', at: 1 }]),
+      rail_flags: JSON.stringify([{ values: ['is_tunnel'] }]),
+    },
+  };
+  const segmentContent = makeNode('div');
+  evaluate('renderOtherInspector')('segment', segment.properties, segment, null, segmentContent);
+  const segmentNodes = all(segmentContent);
+  assert.ok(segmentNodes.some(node => node.textContent === 'Rail line & route'));
+  assert.ok(segmentNodes.some(node => node.textContent === 'Northern Line'));
+  assert.ok(segmentNodes.some(node => node.textContent === 'Start'));
+  assert.ok(segmentNodes.some(node => node.textContent === 'End'));
+  assert.ok(segmentNodes.some(node => node.textContent === 'Tunnel'));
+
+  context.testMap = { querySourceFeatures: () => [segment, segment] };
+  evaluate('map = testMap');
+  const connectorContent = makeNode('div');
+  evaluate('renderOtherInspector')('connector', { id: connectorId }, { id: connectorId }, null, connectorContent);
+  assert.equal(all(connectorContent).filter(node => node.tagName === 'button').length, 1);
+  assert.ok(all(connectorContent).some(node => node.textContent === 'Northern Line'));
+
+  const stopContent = makeNode('div');
+  evaluate('renderOtherInspector')('infrastructure', {
+    subtype: 'transit', class: 'bus_stop', source_tags: JSON.stringify({ route_ref: 'M5;M7', operator: 'Example Transit' }),
+  }, {}, null, stopContent);
+  assert.ok(all(stopContent).some(node => node.textContent === 'Stop & service'));
+  assert.ok(all(stopContent).some(node => node.textContent === 'M5;M7'));
+});
+
 test('place tile records become filterable map points', () => {
   const state = evaluate('state');
   state.options.places = true;
