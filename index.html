@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#090909" />
+    <meta name="description" content="ctOS — an open geospatial explorer powered by Overture Maps." />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>ctOS — Overture Explorer</title>
+    <link rel="preconnect" href="https://unpkg.com" />
+    <link rel="preconnect" href="https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com" crossorigin />
+    <link rel="preconnect" href="https://demotiles.maplibre.org" crossorigin />
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.css" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script defer src="https://unpkg.com/pmtiles@4.5.0/dist/pmtiles.js"></script>
+    <script defer src="https://unpkg.com/earcut@2.2.4/dist/earcut.min.js"></script>
+    <script defer type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-identity">
+        <div class="wordmark" aria-label="ctOS"><span class="wordmark-block">ct</span><span class="wordmark-os">OS</span></div>
+      </div>
+      <form class="map-search" id="map-search" role="search" autocomplete="off">
+        <label class="sr-only" for="map-search-input">Find a city or coordinates</label>
+        <input id="map-search-input" type="search" placeholder="SEARCH A CITY, PLACE OR COORDINATES" maxlength="160" aria-controls="map-search-results" aria-expanded="false" />
+        <button type="submit" aria-label="Search map">↗</button>
+        <div class="search-panel" id="map-search-results" hidden>
+          <div class="search-message" id="map-search-message" role="status"></div>
+          <div id="map-search-hits"></div>
+        </div>
+      </form>
+    </header>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar" aria-label="Map layers">
+        <div class="sidebar-intro">
+          <div class="panel-heading"><span>01 / CURRENT VIEW</span><button class="icon-button sidebar-close" id="close-sidebar" aria-label="Collapse sidebar" title="Collapse sidebar">←</button></div>
+          <dl class="view-metadata">
+            <div><dt>LATITUDE</dt><dd id="view-latitude">40.7484° N</dd></div>
+            <div><dt>LONGITUDE</dt><dd id="view-longitude">73.9857° W</dd></div>
+            <div><dt>OVERTURE RELEASE</dt><dd><time id="release-date">—</time></dd></div>
+          </dl>
+          <p class="feature-prompt">Click a feature to explore its data.</p>
+        </div>
+
+        <div class="sidebar-scroll">
+          <div class="section-kicker"><span>02 / MAP LAYERS</span><span>SELECT TO DISPLAY</span></div>
+          <div id="layer-controls"></div>
+        </div>
+        <footer class="sidebar-footer">
+          <span>© OpenStreetMap contributors · Overture Maps Foundation</span>
+          <a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer">Data credits ↗</a>
+        </footer>
+        <div id="places-panel-host"></div>
+      </aside>
+
+      <main class="map-stage">
+        <div id="map" role="application" aria-label="Interactive Overture map"></div>
+        <div class="map-grain" aria-hidden="true"></div>
+
+        <div class="map-topbar">
+          <button class="topbar-layers" id="open-sidebar" aria-label="Open layers" title="Open layers">☰ <span>LAYERS</span></button>
+          <div class="topbar-actions">
+            <button class="view-button active" id="mode-2d" aria-pressed="true">2D</button>
+            <button class="view-button" id="mode-3d" aria-pressed="false">3D</button>
+          </div>
+        </div>
+
+        <div class="map-status" id="map-status" role="status">Connecting to Overture tiles…</div>
+
+        <section class="inspector hidden" id="inspector" aria-label="Feature details">
+          <div class="inspector-head">
+            <div>
+              <div class="inspector-eyebrow" id="inspector-type">FEATURE</div>
+              <h2 id="inspector-title">Feature details</h2>
+            </div>
+            <button class="icon-button" id="close-inspector" aria-label="Close feature details">×</button>
+          </div>
+          <div class="inspector-content" id="inspector-content"></div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

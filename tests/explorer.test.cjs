@@ -1,0 +1,203 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8')
+  .replace(/^import .*\n/gm, '')
+  .replace(/main\(\)\.catch\([^\n]*\);\s*$/, '');
+const elements = new Map();
+const document = {
+  getElementById(id) {
+    if (!elements.has(id)) elements.set(id, { textContent: '', innerHTML: '', insertAdjacentHTML() {} });
+    return elements.get(id);
+  },
+};
+const context = vm.createContext({ console, document, setTimeout, clearTimeout });
+vm.runInContext(app, context);
+const evaluate = expression => vm.runInContext(expression, context);
+
+test('bundled taxonomy contains all 2,302 categories and their hierarchy', () => {
+  const csv = fs.readFileSync(path.join(root, 'taxonomy.csv'), 'utf8');
+  const rows = evaluate('rowsFromTaxonomyCsv')(csv);
+  assert.equal(rows.length, 2302);
+  assert.equal(rows.filter(row => !row.parent).length, 13);
+  assert.equal(rows.find(row => row.id === 'fortune_telling').parent, 'spiritual_advising');
+  assert.equal(new Set(rows.map(row => row.id)).size, rows.length);
+});
+
+test('all published feature types have a visible or optional map layer', () => {
+  const style = evaluate("buildStyle('2026-12-16.0')");
+  const pairs = new Set(style.layers.filter(layer => layer['source-layer']).map(layer => `${layer.source}/${layer['source-layer']}`));
+  for (const pair of [
+    'addresses/address', 'base/bathymetry', 'base/infrastructure', 'base/land',
+    'base/land_cover', 'base/land_use', 'base/water', 'buildings/building',
+    'buildings/building_part', 'divisions/division', 'divisions/division_area',
+    'divisions/division_boundary', 'places/place', 'transportation/segment',
+    'transportation/connector',
+  ]) assert(pairs.has(pair), `Missing ${pair}`);
+});
+
+test('raised building parts use ground-relative top and base heights', () => {
+  const style = evaluate("buildStyle('2026-12-16.0')");
+  const layer = style.layers.find(item => item.id === 'building-part-extrusions');
+  const baseExpression = layer.paint['fill-extrusion-base'];
+  const topExpression = layer.paint['fill-extrusion-height'];
+  const calculate = (expression, properties) => {
+    if (!Array.isArray(expression)) return expression;
+    const [operator, ...args] = expression;
+    if (operator === 'get') return properties[args[0]];
+    if (operator === 'has') return properties[args[0]] !== undefined && properties[args[0]] !== null;
+    if (operator === 'coalesce') return args.map(arg => calculate(arg, properties)).find(value => value !== undefined && value !== null);
+    if (operator === 'case') return calculate(args[0], properties) ? calculate(args[1], properties) : calculate(args[2], properties);
+    if (operator === '+') return args.reduce((sum, arg) => sum + calculate(arg, properties), 0);
+    if (operator === '-') return calculate(args[0], properties) - calculate(args[1], properties);
+    if (operator === '*') return args.reduce((product, arg) => product * calculate(arg, properties), 1);
+    if (operator === 'max') return Math.max(...args.map(arg => calculate(arg, properties)));
+    if (operator === 'all') return args.every(arg => calculate(arg, properties));
+    if (operator === 'any') return args.some(arg => calculate(arg, properties));
+    if (operator === '==') return calculate(args[0], properties) === calculate(args[1], properties);
+    if (operator === '<=') return calculate(args[0], properties) <= calculate(args[1], properties);
+    if (operator === '>') return calculate(args[0], properties) > calculate(args[1], properties);
+    throw new Error(`Unsupported expression: ${operator}`);
+  };
+  for (const [part, expectedBase, expectedTop] of [
+    [{ min_height: 100, height: 130 }, 100, 130],
+    [{ min_floor: 10, height: 44 }, 32, 44],
+    [{ min_height: 100, num_floors: 3 }, 100, 109.6],
+    [{ min_floor: 10, num_floors: 13 }, 32, 41.6],
+    [{ height: 20 }, 0, 20],
+  ]) {
+    assert.ok(Math.abs(calculate(baseExpression, part) - expectedBase) < 1e-9);
+    assert.ok(Math.abs(calculate(topExpression, part) - expectedTop) < 1e-9);
+  }
+  assert.equal(JSON.stringify(evaluate('activeShapedRoofFilter')()), '["==",1,0]', 'no wall is trimmed until its roof mesh exists');
+  const roofPaintHex = evaluate('roofPaintHex');
+  assert.equal(roofPaintHex({ roof_color: '#000000', roof_material: 'glass' }, { subtype: 'commercial' }), '#74b9f4');
+  assert.equal(style.layers.some(item => item.id === 'building-part-roofs' || item.id === 'building-roofs'), false);
+});
+
+test('other building functions include values added in future releases', () => {
+  const state = evaluate('state');
+  const selected = evaluate('isSelectedCategory');
+  assert.equal(selected('buildings', 'future_subtype'), true);
+  state.selected.buildings.delete('unknown');
+  assert.equal(selected('buildings', 'future_subtype'), false);
+  state.selected.buildings.add('unknown');
+});
+
+test('place group, hierarchy, status, confidence and text filters combine', () => {
+  const state = evaluate('state');
+  const matches = evaluate('placeMatches');
+  const place = {
+    name: 'Example Cantonese Cafe', brand: 'Example', primary: 'cantonese_restaurant',
+    basic: 'restaurant', hierarchy: ['food_and_drink', 'restaurant', 'cantonese_restaurant'],
+    group: 'food_and_drink', status: 'open', confidence: 0.8,
+  };
+  state.placeCategories.add('restaurant');
+  state.placeGroup = 'food_and_drink';
+  state.placeStatus = 'open';
+  state.placeConfidence = 0.7;
+  state.placeQuery = 'cantonese';
+  assert.equal(matches(place), true);
+  assert.equal(matches({ ...place, confidence: 0.5 }), false);
+  assert.equal(matches({ ...place, group: 'shopping' }), false);
+  assert.equal(matches({ ...place, status: 'permanently_closed' }), false);
+  state.placeCategories.clear();
+  state.placeCategories.add('bakery');
+  assert.equal(matches({ ...place, alternates: ['bakery'] }), true);
+  state.placeCategories.clear();
+  state.placeGroup = ''; state.placeStatus = ''; state.placeConfidence = 0; state.placeQuery = '';
+});
+
+test('place tile records become filterable map points', () => {
+  const state = evaluate('state');
+  state.options.places = true;
+  state.placeCategories.add('restaurant');
+  evaluate('taxonomyLoaded = true');
+  let result;
+  context.testMap = {
+    getSource: () => ({ setData: data => { result = data; } }),
+    getZoom: () => 15,
+    getCanvas: () => ({ clientWidth: 1000, clientHeight: 800 }),
+    project: () => ({ x: 500, y: 400 }),
+    isSourceLoaded: () => true,
+    querySourceFeatures: () => [
+      { id: 1, sourceLayer: 'place', properties: { id: 'a', '@name': 'Cafe A', basic_category: 'restaurant', taxonomy: JSON.stringify({ primary: 'cafe', hierarchy: ['food_and_drink', 'restaurant', 'cafe'] }) }, geometry: { type: 'Point', coordinates: [-73.9, 40.7] } },
+      { id: 2, sourceLayer: 'place', properties: { id: 'b', '@name': 'Shop B', basic_category: 'shop', taxonomy: JSON.stringify({ primary: 'shop', hierarchy: ['shopping', 'shop'] }) }, geometry: { type: 'Point', coordinates: [-73.91, 40.71] } },
+    ],
+  };
+  evaluate('map = testMap; updatePlaces()');
+  assert.equal(result.features.length, 1);
+  assert.equal(result.features[0].properties.__name, 'Cafe A');
+  assert.equal(document.getElementById('place-results-count').textContent, '1 / 2 in view');
+});
+
+test('new tile categories remain browsable beyond the bundled taxonomy', () => {
+  const rows = evaluate('rowsFromTaxonomyCsv')(fs.readFileSync(path.join(root, 'taxonomy.csv'), 'utf8'));
+  context.publishedRows = rows;
+  evaluate('taxonomyRows = publishedRows; taxonomyLoaded = true');
+  context.newPlace = { hierarchy: ['food_and_drink', 'new_local_category'] };
+  evaluate('allPlaces = [newPlace]; state.placeCategoryQuery = "new_local_category"; renderTaxonomy()');
+  assert.match(document.getElementById('taxonomy-browser').innerHTML, /new_local_category/);
+  assert.equal(document.getElementById('taxonomy-count').textContent, '2,303 categories');
+});
+
+test('roof meshes cover every Overture roof shape and never lose height', () => {
+  const mesh = evaluate('meshRoofFeature');
+  const spec = evaluate('roofSpec');
+  const square = (w, l, holes) => ({ type: 'Polygon', coordinates: [[[0, 0], [w / 111320, 0], [w / 111320, l / 110574], [0, l / 110574], [0, 0]], ...(holes || [])] });
+  for (const shape of ['pyramidal', 'skillion', 'gabled', 'hipped', 'half_hipped', 'gambrel', 'mansard', 'saltbox', 'dome', 'spherical', 'round', 'onion']) {
+    const p = { height: 20, roof_height: 5, roof_shape: shape, roof_direction: 90 };
+    const s = spec(p);
+    assert.ok(s, shape);
+    assert.equal(s.eave, 15);
+    const m = mesh(square(12, 20), s, p);
+    assert.ok(m && m.roof.length > 0, `${shape} should mesh`);
+    const zs = m.roof.flat().map(point => point[2]);
+    assert.ok(Math.max(...zs) <= 5 + 1e-6 && Math.min(...zs) >= -1e-6, `${shape} stays within roof_height`);
+    assert.ok(Math.max(...zs) > 4.5, `${shape} reaches the recorded roof height`);
+  }
+  const gable = mesh(square(10, 20), spec({ height: 10, roof_height: 4, roof_shape: 'gabled' }), { height: 10, roof_height: 4, roof_shape: 'gabled' });
+  assert.ok(gable.wall.length >= 2, 'gable ends get walls');
+  // Shapes that cannot be modelled faithfully stay unmeshed (so the building keeps its full height).
+  assert.equal(spec({ height: 10, roof_height: 3, roof_shape: 'flat' }), null);
+  assert.equal(spec({ height: 10, roof_height: 3, roof_shape: 'sawtooth' }), null);
+  assert.equal(spec({ height: 10, roof_height: 3, roof_shape: 'skillion' }), null);
+  const lShape = { type: 'Polygon', coordinates: [[[0, 0], [20 / 111320, 0], [20 / 111320, 10 / 110574], [10 / 111320, 10 / 110574], [10 / 111320, 20 / 110574], [0, 20 / 110574], [0, 0]]] };
+  const hippedL = { height: 10, roof_height: 3, roof_shape: 'hipped' };
+  assert.equal(mesh(lShape, spec(hippedL), hippedL), null);
+  const skillionL = { height: 10, roof_height: 3, roof_shape: 'skillion', roof_direction: 0 };
+  assert.ok(mesh(lShape, spec(skillionL), skillionL), 'skillion handles concave footprints');
+  assert.equal(spec({ height: 10, roof_height: 3, roof_shape: 'gabled', is_underground: true }), null);
+});
+
+test('heights follow Overture fields and are flagged when estimated', () => {
+  const top = evaluate('featureTop'), estimated = evaluate('heightIsEstimated');
+  assert.equal(top({ height: 33 }), 33);
+  assert.equal(estimated({ height: 33 }), false);
+  assert.equal(estimated({ num_floors: 4 }), true);
+  assert.ok(Math.abs(top({ num_floors: 4 }) - 12.8) < 1e-9);
+  assert.equal(top({}), 8);
+});
+
+test('underground buildings are excluded from 3D layers', () => {
+  const filters = evaluate('buildingLayerFilters')();
+  assert.ok(JSON.stringify(filters['building-extrusions']).includes('is_underground'));
+  assert.ok(JSON.stringify(filters['building-part-extrusions']).includes('is_underground'));
+});
+
+test('curved and sloped roofs follow concave footprints instead of becoming boxes', () => {
+  const mesh = evaluate('meshRoofFeature'), spec = evaluate('roofSpec');
+  const L = { type: 'Polygon', coordinates: [[[0, 0], [30 / 111320, 0], [30 / 111320, 10 / 110574], [10 / 111320, 10 / 110574], [10 / 111320, 30 / 110574], [0, 30 / 110574], [0, 0]]] };
+  for (const shape of ['dome', 'spherical', 'onion', 'round', 'pyramidal', 'hipped', 'gabled', 'mansard', 'gambrel', 'saltbox', 'half_hipped']) {
+    const p = { height: 30, roof_height: 6, roof_shape: shape };
+    const m = mesh(L, spec(p), p);
+    assert.ok(m && m.roof.length > 20, `${shape} on an L-shaped footprint should mesh`);
+    const zs = m.roof.flat().map(pt => pt[2]);
+    assert.ok(Math.max(...zs) <= 6 + 1e-6 && Math.max(...zs) > 5, `${shape} peaks at roof_height`);
+    assert.ok(Math.min(...zs) >= -1e-9);
+  }
+});
