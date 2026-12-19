@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Boots the site in headless Chrome and fails on CSP violations, script errors, or missing controls.
-// Network-dependent map tiles are NOT required to load; this checks that the app itself starts.
+// Boots the site in headless Chrome (via the DevTools protocol) and fails on CSP violations, script errors,
+// a map worker that cannot load, or missing UI. Map tiles are NOT required to load; this checks the app itself starts.
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -15,23 +16,57 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}/`;
-const chrome = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].find(bin => spawnSync(bin, ['--version']).status === 0);
-if (!chrome) { console.error('No Chrome found'); process.exit(2); }
-// Async spawn: the static server above lives in this process and must keep serving while Chrome runs.
-const run = await new Promise(resolve => {
-  const child = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--enable-unsafe-swiftshader', '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--enable-logging=stderr', '--v=0', '--virtual-time-budget=20000', '--dump-dom', url]);
-  let stdout = '', stderr = '';
-  child.stdout.on('data', d => { stdout += d; });
-  child.stderr.on('data', d => { stderr += d; });
-  const timer = setTimeout(() => child.kill('SIGKILL'), 90000);
-  child.on('close', status => { clearTimeout(timer); resolve({ status, stdout, stderr }); });
-});
-server.close();
-const log = run.stderr || '', dom = run.stdout || '';
+const bin = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].find(name => spawnSync(name, ['--version']).status === 0);
+if (!bin) { console.error('No Chrome found'); process.exit(2); }
+
+const port = 9300 + Math.floor(Math.random() * 500);
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ctos-smoke-'));
+const chrome = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-gpu', '--enable-unsafe-swiftshader', '--no-first-run', '--disable-background-networking', '--disable-sync', `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, 'about:blank'], { stdio: 'ignore' });
+const cleanup = () => { chrome.kill('SIGKILL'); server.close(); fs.rmSync(profile, { recursive: true, force: true }); };
+const watchdog = setTimeout(() => { console.error('Smoke test timed out'); cleanup(); process.exit(1); }, 60000);
+
+let target;
+for (let attempt = 0; attempt < 60 && !target; attempt++) {
+  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'); } catch { /* not up yet */ }
+  if (!target) await new Promise(resolve => setTimeout(resolve, 250));
+}
+if (!target) { console.error('Chrome did not start'); cleanup(); process.exit(2); }
+
+const socket = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+let nextId = 1;
+const pending = new Map();
+const messages = [];
+socket.onmessage = ({ data }) => {
+  const message = JSON.parse(data);
+  if (message.id && pending.has(message.id)) { pending.get(message.id)(message); pending.delete(message.id); return; }
+  if (message.method === 'Runtime.consoleAPICalled') messages.push(`${message.params.type}: ${message.params.args.map(a => a.value ?? a.description ?? '').join(' ')}`);
+  if (message.method === 'Runtime.exceptionThrown') messages.push(`exception: ${message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text}`);
+  if (message.method === 'Log.entryAdded') messages.push(`${message.params.entry.level}: ${message.params.entry.text} ${message.params.entry.url || ''}`);
+};
+const send = (method, params = {}) => new Promise(resolve => { const id = nextId++; pending.set(id, resolve); socket.send(JSON.stringify({ id, method, params })); });
+await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
+await send('Page.navigate', { url });
+await new Promise(resolve => setTimeout(resolve, 12000));
+const probe = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => ({
+  controls: ['[data-water-class]', '[data-building-class]', '[data-map-theme]'].filter(s => !document.querySelector(s)),
+  canvas: !!document.querySelector('.maplibregl-canvas'),
+  status: document.getElementById('map-status')?.textContent || '',
+}))()` });
+clearTimeout(watchdog);
+cleanup();
+
+const result = probe.result?.result?.value || { controls: ['(page did not evaluate)'], canvas: false, status: '' };
 const problems = [];
+const log = messages.join('\n');
 if (/Content Security Policy|violates the following|Refused to/i.test(log)) problems.push('CSP violation in console');
-if (/Uncaught|SyntaxError/.test(log.replace(/Failed to load resource/g, ''))) problems.push('uncaught script error');
-if (/Map could not start|PMTiles library could not load/.test(dom)) problems.push('app failed to start');
-for (const marker of ['data-water-class', 'data-building-class', 'data-map-theme']) if (!dom.includes(marker)) problems.push(`controls missing: ${marker}`);
-if (problems.length) { console.error(`Smoke test failed:\n- ${problems.join('\n- ')}\n${log.split('\n').filter(l => /CONSOLE|ERROR/.test(l)).slice(0, 20).join('\n')}`); process.exit(1); }
+if (/Worker failed to load|Failed to fetch worker/i.test(log)) problems.push('map worker failed to load');
+if (/^exception:/m.test(log)) problems.push('uncaught script exception');
+if (/Map could not start|PMTiles library could not load/.test(result.status)) problems.push(`app failed to start: ${result.status}`);
+if (!result.canvas) problems.push('map canvas was never created');
+for (const missing of result.controls) problems.push(`control missing: ${missing}`);
+if (problems.length) {
+  console.error(`Smoke test failed:\n- ${problems.join('\n- ')}\n--- console ---\n${messages.filter(m => !/Mixing deprecated filter|GPU stall/.test(m)).slice(0, 25).join('\n')}`);
+  process.exit(1);
+}
 console.log('Smoke test passed.');

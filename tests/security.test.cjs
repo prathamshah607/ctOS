@@ -38,3 +38,7 @@ test('vendored versions are recorded and fallback release is well formed', () =>
   assert.deepEqual(Object.keys(versions).sort(), ['earcut', 'maplibre-gl', 'pmtiles']);
   assert.match(read('app.js'), /const FALLBACK_RELEASE = '\d{4}-\d{2}-\d{2}\.\d+'/);
 });
+
+test('vendored MapLibre ships the worker file it loads at runtime', () => {
+  assert.ok(fs.existsSync(path.join(root, 'vendor/maplibre-gl-worker.mjs')));
+});

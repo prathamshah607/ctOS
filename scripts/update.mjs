@@ -17,7 +17,8 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const check = process.argv.includes('--check');
 const LIBS = {
-  'maplibre-gl': ['dist/maplibre-gl.mjs', 'dist/maplibre-gl.css'],
+  // MapLibre 6 loads dist/maplibre-gl-worker.mjs from beside the main file at runtime; it must ship with it.
+  'maplibre-gl': ['dist/maplibre-gl.mjs', 'dist/maplibre-gl-worker.mjs', 'dist/maplibre-gl.css'],
   pmtiles: ['dist/pmtiles.js'],
   earcut: ['dist/earcut.min.js'],
 };
