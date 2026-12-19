@@ -17,3 +17,4 @@ jobs:
         with:
           node-version: 22
       - run: node --test tests/*.test.cjs
+      - run: node scripts/smoke.mjs

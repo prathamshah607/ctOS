@@ -95,6 +95,8 @@ if (!check) {
   const lines = csv.trim().split(/\r?\n/);
   if (lines[0] !== 'taxonomy,primary,displayName,level,isBasic,basicCategory' || lines.length < 1000) throw new Error('Downloaded taxonomy.csv has an unexpected shape; refusing to use it.');
   const current = fs.existsSync(path.join(root, 'taxonomy.csv')) ? read('taxonomy.csv') : '';
+  const previousRows = current ? current.trim().split(/\r?\n/).length : 0;
+  if (previousRows && lines.length < previousRows * 0.9) throw new Error(`Safety stop: taxonomy shrank from ${previousRows} to ${lines.length} rows. Review by hand.`);
   if (current !== csv.trim() + '\n' && current !== csv) {
     write('taxonomy.csv', csv.endsWith('\n') ? csv : `${csv}\n`);
     changes.push(`Places taxonomy → ${release} (${lines.length - 1} categories)`);
@@ -139,6 +141,13 @@ if (!check) {
     taxonomyRelease: globalThis.taxonomy.release,
     taxonomyCount: globalThis.taxonomy.lines.length - 1,
   };
+  const previous = fs.existsSync(path.join(root, 'overture-schema.json')) ? JSON.parse(read('overture-schema.json')) : {};
+  for (const [key, list] of Object.entries(schema)) {
+    const was = previous[key];
+    if (!Array.isArray(was) || !Array.isArray(list)) continue;
+    const removed = was.filter(v => !JSON.stringify(list).includes(JSON.stringify(v))).length;
+    if (removed > Math.max(5, was.length * 0.25)) throw new Error(`Safety stop: ${key} would lose ${removed} of ${was.length} values. Review by hand.`);
+  }
   const text = `${JSON.stringify(schema, null, 2)}\n`;
   const file = 'overture-schema.json';
   const before = fs.existsSync(path.join(root, file)) ? read(file) : '';

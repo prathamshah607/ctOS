@@ -1,39 +1,72 @@
 name: Weekly refresh
-# Refreshes the Overture release, vendored libraries and their SRI hashes, then opens a PR
-# (never pushes to master) so CI and a human check the result before it ships.
+# Refreshes the Overture release, taxonomy, schema vocabulary, vendored libraries and SRI hashes, then commits
+# straight to master, but only after every gate below passes. If any gate fails nothing is pushed and an issue is opened.
+# Roll back a bad refresh with: git revert <commit>
 on:
   schedule:
     - cron: '17 5 * * 1'
   workflow_dispatch:
 permissions:
   contents: write
-  pull-requests: write
-concurrency: weekly-update
+  issues: write
+concurrency:
+  group: weekly-update
+  cancel-in-progress: false
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: master
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - id: update
+      - name: Refresh from Overture
+        id: update
         run: |
           node scripts/update.mjs | tee "$RUNNER_TEMP/changes.txt"
-          if git diff --quiet; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.update.outputs.changed == 'true'
+          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Gate 1 - only expected files changed
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          allowed='^(vendor/.*|index\.html|app\.js|taxonomy\.csv|overture-schema\.json|README\.md)$'
+          bad=$( { git diff --name-only; git ls-files --others --exclude-standard; } | grep -v -E "$allowed" || true)
+          if [ -n "$bad" ]; then echo "Unexpected files changed:"; echo "$bad"; exit 1; fi
+          # app.js may change only on the FALLBACK_RELEASE line
+          if git diff --quiet app.js; then exit 0; fi
+          extra=$(git diff -U0 app.js | grep -E '^[+-][^+-]' | grep -v 'FALLBACK_RELEASE' || true)
+          if [ -n "$extra" ]; then echo "app.js changed beyond FALLBACK_RELEASE:"; echo "$extra"; exit 1; fi
+      - name: Gate 2 - unit and security tests
+        if: steps.update.outputs.changed == 'true'
         run: node --test tests/*.test.cjs
-      - if: steps.update.outputs.changed == 'true'
+      - name: Gate 3 - browser smoke test
+        if: steps.update.outputs.changed == 'true'
+        run: node scripts/smoke.mjs
+      - name: Commit and push to master
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          { echo "Weekly refresh of Overture data and vendored libraries"; echo; cat "$RUNNER_TEMP/changes.txt" | cut -c1-300 | head -40; echo; echo "Gated by: file allowlist, unit/security tests, browser smoke test."; } > "$RUNNER_TEMP/msg.txt"
+          git commit -F "$RUNNER_TEMP/msg.txt"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:master; then exit 0; fi
+            echo "Push rejected (attempt $attempt); rebasing and re-testing"
+            git pull --rebase origin master
+            node --test tests/*.test.cjs
+            sleep $((attempt * 5))
+          done
+          echo "Could not push after 3 attempts"; exit 1
+      - name: Open an issue if the refresh failed
+        if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          branch="auto/weekly-update-$(date +%Y%m%d)"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
-          git add -A
-          git commit -m "Weekly refresh of release and vendored libraries"
-          git push --force origin "$branch"
-          { echo "Automated weekly refresh. Tests passed. Libraries stay within their current major version."; echo; cat "$RUNNER_TEMP/changes.txt"; } > "$RUNNER_TEMP/body.md"
-          gh pr create --base master --head "$branch" --title "Weekly refresh $(date +%F)" --body-file "$RUNNER_TEMP/body.md" || gh pr edit "$branch" --body-file "$RUNNER_TEMP/body.md"
+          title="Weekly refresh failed"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then gh issue comment "$existing" --body "Failed again: $url"
+          else gh issue create --title "$title" --body "Nothing was pushed. Open the run to see which gate failed: $url"; fi
