@@ -2392,31 +2392,17 @@ async function refreshRelease() {
   catch (error) { console.warn('Could not check the latest Overture release:', error); }
 }
 
-// Overture retires old releases. If the remembered or bundled release is gone, switch to the current one
-// instead of showing a blank map.
-async function releasePublished(release) {
+// Startup never waits on the network for the release: the app starts on the remembered one (kept current weekly by
+// scripts/update.mjs and refreshed in the background after each load). Only if a map error happens does it check
+// whether Overture retired that release, and if so reloads once on the current one.
+const RELEASE_RECOVERY_KEY = 'ctos-release-recovery';
+async function recoverRelease() {
   try {
-    const response = await fetch(`${TILE_ROOT}/${release}/base.pmtiles`, { credentials: 'omit', headers: { Range: 'bytes=0-0' }, signal: AbortSignal.timeout(4000) });
-    return response.ok;
-  } catch { return true; } // offline or slow: keep the candidate and let the tile cache serve it
-}
-
-const RELEASE_CHECKED_KEY = 'ctos-release-checked';
-const RELEASE_RECHECK_MS = 6 * 60 * 60 * 1000;
-
-async function resolveRelease() {
-  const candidate = cachedRelease();
-  // A release verified in the last few hours is trusted without a network round trip, so the map starts straight away.
-  try {
-    const [checkedRelease, checkedAt] = (localStorage.getItem(RELEASE_CHECKED_KEY) || '').split('|');
-    if (checkedRelease === candidate && Date.now() - Number(checkedAt) < RELEASE_RECHECK_MS) return candidate;
-  } catch { /* storage unavailable: fall through to the check */ }
-  if (await releasePublished(candidate)) {
-    try { localStorage.setItem(RELEASE_CHECKED_KEY, `${candidate}|${Date.now()}`); } catch { /* private browsing */ }
-    return candidate;
-  }
-  try { return await fetchLatestRelease(4000); }
-  catch (error) { console.warn('Release unavailable and no replacement found:', error); return candidate; }
+    if (sessionStorage.getItem(RELEASE_RECOVERY_KEY)) return;
+    sessionStorage.setItem(RELEASE_RECOVERY_KEY, '1');
+    const latest = await fetchLatestRelease(4000);
+    if (latest !== activeRelease) location.reload();
+  } catch (error) { console.warn('Release recovery unavailable:', error); }
 }
 
 function setStatus(text, visible = true) {
@@ -2597,12 +2583,10 @@ function registerPmtilesArchives(protocol, release) {
 }
 
 async function main() {
-  // Both startup lookups run at once, so they cost one round trip instead of two.
-  const releasePromise = resolveRelease();
   await loadOvertureSchema();
   buildControls(); bindControls(); renderTaxonomy();
   if (!globalThis.pmtiles?.Protocol) { setStatus('PMTiles library could not load. Check your connection.'); return; }
-  const release = await releasePromise;
+  const release = cachedRelease();
   activeRelease = release;
   const releaseDate = document.getElementById('release-date');
   const releaseDay = release.slice(0, 10);
@@ -2642,7 +2626,7 @@ async function main() {
   setTimeout(() => { if (!hadTileError && map?.getLayer('roads')) setStatus('', false); }, 12000);
   map.on('error', event => {
     console.error('Map error:', event.error);
-    if (!hadTileError) { hadTileError = true; setStatus(`Some map data did not load. Check your connection or try another city. (${String(event.error?.message || event.error || 'unknown error').slice(0, 160)})`); }
+    if (!hadTileError) { hadTileError = true; void recoverRelease(); setStatus(`Some map data did not load. Check your connection or try another city. (${String(event.error?.message || event.error || 'unknown error').slice(0, 160)})`); }
   });
   map.on('movestart', cancelPrefetch);
   map.on('idle', schedulePrefetch);
