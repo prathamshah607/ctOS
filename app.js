@@ -1,4 +1,4 @@
-import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs';
+import * as maplibregl from './vendor/maplibre-gl.mjs';
 import { geocoder, normalizeQuery } from './geocoder.mjs';
 
 const FALLBACK_RELEASE = '2026-12-16.0';

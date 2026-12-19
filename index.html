@@ -2,6 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com https://demotiles.maplibre.org https://stac.overturemaps.org https://query.wikidata.org https://www.wikidata.org https://nominatim.openstreetmap.org; worker-src 'self' blob:; child-src blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="color-scheme" content="dark" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#090909" />
     <meta name="description" content="Explore Overture Maps in your browser. Inspect buildings, roads, transit, water, places and addresses on an interactive 2D or 3D map, with layer filters and feature details." />
@@ -28,13 +31,12 @@
         "license": "https://www.apache.org/licenses/LICENSE-2.0"
       }
     </script>
-    <link rel="preconnect" href="https://unpkg.com" />
-    <link rel="preconnect" href="https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com" crossorigin />
+        <link rel="preconnect" href="https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com" crossorigin />
     <link rel="preconnect" href="https://demotiles.maplibre.org" crossorigin />
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.css" />
+    <link rel="stylesheet" href="./vendor/maplibre-gl.css" integrity="sha384-JF+nm1xJ1Wse+O5mj+7zpKoPWmNhYx6UJf/zX+dqkO6GfbdjW/xnduVFSSPStPdA" />
     <link rel="stylesheet" href="./styles.css" />
-    <script defer src="https://unpkg.com/pmtiles@4.5.0/dist/pmtiles.js"></script>
-    <script defer src="https://unpkg.com/earcut@2.2.4/dist/earcut.min.js"></script>
+    <script defer src="./vendor/pmtiles.js" integrity="sha384-pbKNZbDshUsLnZMIVsn/t+j3xEY9PGfuX5Z22l5rcy/obXz3EwaMx1F5d9sRsJMn"></script>
+    <script defer src="./vendor/earcut.min.js" integrity="sha384-2H0pAXlHBLfkdkuPuERxxSBlz7fMZ2EqrwxccEG7J9Svyk1SbUDaknB5UCoel/ZX"></script>
     <script defer type="module" src="./app.js"></script>
   </head>
   <body>

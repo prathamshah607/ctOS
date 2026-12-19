@@ -12,7 +12,7 @@ From this directory:
 python3 -m http.server 8000
 ```
 
-Open <http://localhost:8000>. Serve the directory over HTTP; opening `index.html` as a local file will not load the data reliably. The page fetches Overture tiles and STAC metadata, MapLibre and PMTiles libraries, and map glyphs from third-party hosts. The Manrope interface font is bundled locally.
+Open <http://localhost:8000>. Serve the directory over HTTP; opening `index.html` as a local file will not load the data reliably. The page fetches Overture tiles and STAC metadata, and map glyphs from third-party hosts. The Manrope interface font is bundled locally.
 
 Run the automated checks with:
 
@@ -57,6 +57,6 @@ The project's original source and documentation are released under the [Apache L
 - `fonts/Manrope-*.ttf`: Copyright 2018 The Manrope Project Authors; [SIL Open Font License 1.1](fonts/OFL.txt).
 - `taxonomy.csv`: © Overture Maps Foundation, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It comes from the [official taxonomy explorer](https://docs.overturemaps.org/guides/places/taxonomy-explorer/) for release `2026-10-21.0`; SHA-256: `59eecbf9e24859bcdab459e8efeea673b7fcbab06b45bd1c7067f215b3bc25d4`.
 - `cities.tsv`: Data from Bamwor, according to the supplied geocoding archive. [Bamwor's public datasets](https://github.com/bamwor-dev/bamwor-open-data#license) use CC BY 4.0, but the archive does not identify the exact dataset or carry a license manifest. The city index may include GeoNames data, which also requires [GeoNames attribution](https://www.geonames.org/export/).
-- MapLibre GL JS, PMTiles, and Earcut are fetched from unpkg at runtime, not bundled in this repository. Their own licenses apply. Wikidata and Nominatim results are fetched on demand and attributed in the search UI; Nominatim data is © OpenStreetMap contributors.
+- MapLibre GL JS 6.22.0, PMTiles 4.5.0, and Earcut 2.2.4 are vendored in `vendor/` (BSD-3-Clause, BSD-3-Clause and ISC respectively); their own licenses apply. See [SECURITY.md](SECURITY.md). Wikidata and Nominatim results are fetched on demand and attributed in the search UI; Nominatim data is © OpenStreetMap contributors.
 
 The Wikidata and Nominatim fallback code was adapted from `geocoding-files.zip`. That archive does not include a license notice. Confirm the archive's code and city-data rights, or replace them with sources of known license, before publishing a release.
