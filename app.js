@@ -246,6 +246,18 @@ function waterFilter() {
   return filters.length === 1 ? filters[0] : ['all', ...filters];
 }
 
+// MapLibre cannot parse JSON, so pull the "en" entry out of the names string by position.
+function englishNameExpression() {
+  const key = '"en":"';
+  return ['let', 'names', ['coalesce', ['get', 'names'], ''],
+    ['let', 'start', ['index-of', key, ['var', 'names']],
+      ['let', 'rest', ['slice', ['var', 'names'], ['+', ['var', 'start'], key.length]],
+        ['let', 'end', ['index-of', '"', ['var', 'rest']],
+          ['case', ['all', ['>=', ['var', 'start'], 0], ['>', ['var', 'end'], 0]],
+            ['slice', ['var', 'rest'], 0, ['var', 'end']],
+            ['coalesce', ['get', '@name'], '']]]]]];
+}
+
 function facilityFilter() {
   const subtypes = selectionFilter('facilities', 'subtype');
   if (!state.facilityClasses.size) return subtypes;
@@ -349,7 +361,7 @@ function buildStyle(release) {
       { id: 'land', type: 'fill', source: 'base', 'source-layer': 'land', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#243936' } },
       { id: 'land-points', type: 'circle', source: 'base', 'source-layer': 'land', filter: ['==', ['geometry-type'], 'Point'], layout: { visibility: 'none' }, paint: { 'circle-color': '#9bbd91', 'circle-radius': 3, 'circle-stroke-color': '#172b2c', 'circle-stroke-width': 1 } },
       { id: 'land-lines', type: 'line', source: 'base', 'source-layer': 'land', filter: ['==', ['geometry-type'], 'LineString'], layout: { visibility: 'none' }, paint: { 'line-color': '#b7c7a6', 'line-width': 1.5 } },
-      { id: 'land-detail-labels', type: 'symbol', source: 'base', 'source-layer': 'land', minzoom: 11, filter: ['!=', ['geometry-type'], 'Polygon'], layout: { visibility: 'none', 'text-field': ['coalesce', ['get', '@name'], ''], 'text-font': FONT, 'text-size': 10, 'text-padding': 8 }, paint: { 'text-color': '#c3d6bc', 'text-halo-color': '#263b32', 'text-halo-width': 1.4 } },
+      { id: 'land-detail-labels', type: 'symbol', source: 'base', 'source-layer': 'land', minzoom: 11, filter: ['!=', ['geometry-type'], 'Polygon'], layout: { visibility: 'none', 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': 10, 'text-padding': 8 }, paint: { 'text-color': '#c3d6bc', 'text-halo-color': '#263b32', 'text-halo-width': 1.4 } },
       { id: 'land-cover', type: 'fill', source: 'base', 'source-layer': 'land_cover', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': ['match', ['get', 'subtype'], 'tree', '#385740', 'shrub', '#405044', 'grass', '#3c513c', 'cropland', '#474c36', '#34493e'], 'fill-opacity': 0.43 } },
       { id: 'land-use', type: 'fill', source: 'base', 'source-layer': 'land_use', filter: ['==', ['geometry-type'], 'Polygon'], layout: { visibility: 'none' }, paint: { 'fill-color': '#9aaf70', 'fill-opacity': 0.25 } },
       { id: 'land-use-points', type: 'circle', source: 'base', 'source-layer': 'land_use', filter: ['==', ['geometry-type'], 'Point'], layout: { visibility: 'none' }, paint: { 'circle-color': '#b1c779', 'circle-radius': 3 } },
@@ -359,8 +371,8 @@ function buildStyle(release) {
       { id: 'water-fill', type: 'fill', source: 'base', 'source-layer': 'water', filter: ['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get', 'subtype'], 'physical'], waterFilter()], paint: { 'fill-color': ['match', ['get', 'subtype'], 'ocean', water, 'river', '#276079', 'stream', '#32728a', 'canal', '#35738b', 'lake', '#2e647c', 'reservoir', '#376d83', '#30647a'], 'fill-opacity': 0.94 } },
       { id: 'water-lines', type: 'line', source: 'base', 'source-layer': 'water', filter: ['all', ['==', ['geometry-type'], 'LineString'], waterFilter()], paint: { 'line-color': colorExpression('water', 'subtype'), 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.8, 11, 1.6, 16, 3.2], 'line-opacity': 0.95 } },
       { id: 'water-points', type: 'circle', source: 'base', 'source-layer': 'water', filter: ['all', ['==', ['geometry-type'], 'Point'], waterFilter()], paint: { 'circle-color': '#74c9df', 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 16, 4], 'circle-stroke-color': '#143347', 'circle-stroke-width': 1 } },
-      { id: 'water-body-labels', type: 'symbol', source: 'base', 'source-layer': 'water', minzoom: 9, filter: ['all', ['!=', ['geometry-type'], 'LineString'], waterFilter()], layout: { 'text-field': ['coalesce', ['get', '@name'], ''], 'text-font': FONT, 'text-size': 11, 'text-max-width': 12 }, paint: { 'text-color': '#a8d9e4', 'text-halo-color': '#183747', 'text-halo-width': 1.5 } },
-      { id: 'waterway-labels', type: 'symbol', source: 'base', 'source-layer': 'water', minzoom: 11, filter: ['all', ['==', ['geometry-type'], 'LineString'], waterFilter()], layout: { 'symbol-placement': 'line', 'text-field': ['coalesce', ['get', '@name'], ''], 'text-font': FONT, 'text-size': 10, 'text-padding': 12 }, paint: { 'text-color': '#a8d9e4', 'text-halo-color': '#183747', 'text-halo-width': 1.5 } },
+      { id: 'water-body-labels', type: 'symbol', source: 'base', 'source-layer': 'water', minzoom: 9, filter: ['all', ['!=', ['geometry-type'], 'LineString'], waterFilter()], layout: { 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': 11, 'text-max-width': 12 }, paint: { 'text-color': '#a8d9e4', 'text-halo-color': '#183747', 'text-halo-width': 1.5 } },
+      { id: 'waterway-labels', type: 'symbol', source: 'base', 'source-layer': 'water', minzoom: 11, filter: ['all', ['==', ['geometry-type'], 'LineString'], waterFilter()], layout: { 'symbol-placement': 'line', 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': 10, 'text-padding': 12 }, paint: { 'text-color': '#a8d9e4', 'text-halo-color': '#183747', 'text-halo-width': 1.5 } },
       { id: 'division-boundaries', type: 'line', source: 'divisions', 'source-layer': 'division_boundary', paint: { 'line-color': '#71847a', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 2, 0.5, 12, 1.3] } },
       { id: 'road-casing', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: roadFilter(), paint: { 'line-color': '#172729', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1, 12, 4, 17, 10], 'line-opacity': 0.86 } },
       { id: 'roads', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: roadFilter(), paint: { 'line-color': colorExpression('roads'), 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 12, 2, 17, 6], 'line-opacity': 0.94 } },
@@ -368,7 +380,7 @@ function buildStyle(release) {
       { id: 'rail-casing', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: railFilter(), paint: { 'line-color': '#102125', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2, 17, 6] } },
       { id: 'rail', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: railFilter(), paint: { 'line-color': colorExpression('rail'), 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 17, 3], 'line-opacity': 0.96 } },
       { id: 'connectors', type: 'circle', source: 'transportation', 'source-layer': 'connector', minzoom: 15, layout: { visibility: 'none' }, paint: { 'circle-color': '#d9f09c', 'circle-radius': 2.2, 'circle-stroke-color': '#182b2d', 'circle-stroke-width': 1 } },
-      { id: 'road-labels', type: 'symbol', source: 'transportation', 'source-layer': 'segment', filter: roadFilter(), minzoom: 12, layout: { 'symbol-placement': 'line', 'text-field': ['coalesce', ['get', '@name'], ''], 'text-font': FONT, 'text-size': 10, 'text-padding': 7 }, paint: { 'text-color': '#dce7d7', 'text-halo-color': '#203233', 'text-halo-width': 1.6 } },
+      { id: 'road-labels', type: 'symbol', source: 'transportation', 'source-layer': 'segment', filter: roadFilter(), minzoom: 12, layout: { 'symbol-placement': 'line', 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': 10, 'text-padding': 7 }, paint: { 'text-color': '#dce7d7', 'text-halo-color': '#203233', 'text-halo-width': 1.6 } },
       { id: 'building-footprints', type: 'fill', source: 'buildings', 'source-layer': 'building', filter: buildingFilter(), paint: { 'fill-color': buildingColor(), 'fill-opacity': ['case', ['==', ['get', 'is_underground'], true], 0.3, 0.84], 'fill-outline-color': '#263535' } },
       { id: 'building-part-footprints', type: 'fill', source: 'buildings', 'source-layer': 'building_part', layout: { visibility: 'none' }, paint: { 'fill-color': '#b9d7c9', 'fill-opacity': 0.42, 'fill-outline-color': '#d8efdf' } },
       { id: 'building-extrusions', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', filter: lf['building-extrusions'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(), 'fill-extrusion-height': buildingHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': 1 } },
@@ -383,7 +395,7 @@ function buildStyle(release) {
       { id: 'places-fetch', type: 'circle', source: 'places', 'source-layer': 'place', layout: { visibility: 'none' }, paint: { 'circle-radius': 0, 'circle-opacity': 0 } },
       { id: 'places', type: 'circle', source: 'place-results', layout: { visibility: 'none' }, paint: { 'circle-color': placeColor(), 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 4, 18, 6], 'circle-stroke-color': '#112326', 'circle-stroke-width': 1.5 } },
       { id: 'addresses', type: 'circle', source: 'addresses', 'source-layer': 'address', minzoom: 15, layout: { visibility: 'none' }, paint: { 'circle-color': '#edb5bd', 'circle-radius': 2.6, 'circle-opacity': 0.78, 'circle-stroke-color': '#112326', 'circle-stroke-width': 0 } },
-      { id: 'division-labels', type: 'symbol', source: 'divisions', 'source-layer': 'division', layout: { 'text-field': ['coalesce', ['get', '@name'], ''], 'text-font': FONT, 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 11, 12, 13], 'text-letter-spacing': 0.06 }, paint: { 'text-color': '#c4d5c9', 'text-halo-color': '#1b3030', 'text-halo-width': 1.7 } },
+      { id: 'division-labels', type: 'symbol', source: 'divisions', 'source-layer': 'division', layout: { 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 11, 12, 13], 'text-letter-spacing': 0.06 }, paint: { 'text-color': '#c4d5c9', 'text-halo-color': '#1b3030', 'text-halo-width': 1.7 } },
       { id: 'place-labels', type: 'symbol', source: 'place-results', minzoom: 15, layout: { visibility: 'none', 'text-field': ['get', '__name'], 'text-font': FONT, 'text-size': 10, 'text-offset': [0, 1.1], 'text-max-width': 10 }, paint: { 'text-color': '#e8e7cf', 'text-halo-color': '#203030', 'text-halo-width': 1.4 } },
     ],
   };
@@ -857,7 +869,7 @@ function updatePlaces() {
     const taxonomy = parseProperty(p.taxonomy) || {};
     const hierarchy = Array.isArray(taxonomy.hierarchy) && taxonomy.hierarchy.length ? taxonomy.hierarchy : taxonomy.primary ? [taxonomy.primary] : [];
     const alternates = Array.isArray(taxonomy.alternates) ? taxonomy.alternates : [];
-    const name = p['@name'] || parseProperty(p.names)?.primary || 'Unnamed place';
+    const name = englishName(p) || 'Unnamed place';
     const brand = parseProperty(p.brand)?.names?.primary || '';
     const group = placeGroups.some(entry => entry[0] === hierarchy[0]) ? hierarchy[0] : 'uncategorized';
     allPlaces.push({ feature, coordinates, name, brand, primary: taxonomy.primary || '', basic: p.basic_category || '', hierarchy, alternates, group, status: p.operating_status || '', confidence: p.confidence === undefined ? NaN : Number(p.confidence) });
@@ -1266,6 +1278,13 @@ function ensure3DLayers() {
   map.addLayer(shapedRoofLayer, 'division-labels');
 }
 
+// Overture keeps translations in names.common. Prefer English, then the local primary name.
+function englishName(properties = {}) {
+  const names = parseProperty(properties.names);
+  const english = names && typeof names === 'object' ? names.common?.en : '';
+  return (typeof english === 'string' && english.trim()) || properties['@name'] || names?.primary || '';
+}
+
 function parseProperty(value) {
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
@@ -1499,7 +1518,7 @@ function renderSegmentInspector(properties, content) {
 
   const line = inspectorSection(content, kind === 'rail' ? 'Rail line & route' : kind === 'road' ? 'Road & route' : 'Line & route');
   const names = parseProperty(properties.names) || {};
-  inspectorFact(line, 'Line name', properties['@name'] || names.primary);
+  inspectorFact(line, 'Line name', englishName(properties) || names.primary);
   inspectorFact(line, 'Mode', humanize(kind));
   inspectorFact(line, 'Class', properties.class && humanize(properties.class));
   const routes = placeList(properties.routes).filter(route => route && typeof route === 'object');
@@ -1566,7 +1585,7 @@ function renderConnectorInspector(properties, feature, content) {
   const related = inspectorRelatedSegments(properties.id || feature.id);
   if (!related.length) section.append(inspectorElement('p', 'place-detail-empty', 'No connected segments are loaded in the current map tiles.'));
   related.forEach(segment => {
-    const name = segment.properties?.['@name'] || parseProperty(segment.properties?.names)?.primary || humanize(segment.properties?.class || segment.properties?.subtype || 'segment');
+    const name = englishName(segment.properties) || humanize(segment.properties?.class || segment.properties?.subtype || 'segment');
     const button = inspectorElement('button', 'feature-related-link');
     button.type = 'button';
     button.append(inspectorElement('strong', '', name));
@@ -1664,7 +1683,7 @@ function showInspector(feature) {
   const addressName = type === 'address' ? [properties.number, properties.street].filter(Boolean).join(' ') : '';
   const routeName = type === 'segment' ? placeList(properties.routes).find(route => route?.name)?.name : '';
   const fallbackName = humanize(properties.class || properties.subtype || type);
-  const name = properties['@name'] || rawName?.primary || routeName || addressName || parentName || properties.name || parent?.class || parent?.subtype || fallbackName;
+  const name = englishName(properties) || routeName || addressName || parentName || properties.name || parent?.class || parent?.subtype || fallbackName;
   document.getElementById('inspector-type').textContent = `${feature.source === 'place-results' ? 'places' : feature.source || 'OVERTURE'} / ${type}`.toUpperCase();
   document.getElementById('inspector-title').textContent = name;
   const content = document.getElementById('inspector-content');
