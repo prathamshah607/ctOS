@@ -2136,7 +2136,7 @@ function meshRoofPolygon(rings, spec, p) {
     const frame = roofFrame(outer, p);
     if (!frame) return null;
     const W = (frame.v1 - frame.v0) / 2, halfLength = (frame.u1 - frame.u0) / 2;
-    if (W < 0.5 || halfLength < 0.5) return null;
+    if (W < 0.05 || halfLength < 0.05) return null;
     const Wm = Math.min(W, halfLength);
     const plane = (axis, sign, slope, intercept = 0) => framePlane(frame, axis, sign, slope, intercept);
     if (shape === 'gabled') regions = regionsFromPlanes(outer, [plane('v', 1, rise / W), plane('v', -1, rise / W)]);
@@ -2219,6 +2219,125 @@ function roofPiecesAreComplete(entry) {
   return entry.pieces.every(b => b[0] >= entry.bounds[0] - tolerance && b[1] >= entry.bounds[1] - tolerance && b[2] <= entry.bounds[2] + tolerance && b[3] <= entry.bounds[3] + tolerance);
 }
 
+
+// ---------------------------------------------------------------------------
+// Whole-building geometry from the source tiles.
+// Over-zoomed render tiles cut buildings at their own (ever smaller) tile edges, so past the data's
+// native zoom many roofed buildings only exist as fragments. The roof needs the whole footprint,
+// so it is read from the native tile, whose geometry does not change with zoom.
+// ---------------------------------------------------------------------------
+const NATIVE_ROOF_ZOOM = 14;
+const nativeRoofGeometry = new Map(); // feature id -> GeoJSON geometry from the native tile
+const nativeRoofTiles = new Map();    // "z/x/y" -> 'loading' | 'done' | 'failed'
+const NATIVE_ROOF_TILE_LIMIT = 24;
+
+function decodeVectorTile(bytes, tileX, tileY, zoom, layerNames) {
+  const result = new Map();
+  const readVarint = state => { let value = 0, shift = 0, byte; do { byte = bytes[state.pos++]; value += (byte & 0x7f) * 2 ** shift; shift += 7; } while (byte & 0x80); return value; };
+  const readFields = (start, end, visit) => {
+    const state = { pos: start };
+    while (state.pos < end) {
+      const tag = readVarint(state), field = Math.floor(tag / 8), wire = tag & 7;
+      if (wire === 0) visit(field, wire, readVarint(state), state);
+      else if (wire === 2) { const length = readVarint(state); visit(field, wire, [state.pos, state.pos + length], state); state.pos += length; }
+      else if (wire === 1) state.pos += 8;
+      else if (wire === 5) state.pos += 4;
+      else throw new Error('Unsupported protobuf wire type');
+    }
+  };
+  const text = ([a, b]) => new TextDecoder().decode(bytes.subarray(a, b));
+  const packed = ([a, b]) => { const state = { pos: a }, out = []; while (state.pos < b) out.push(readVarint(state)); return out; };
+  readFields(0, bytes.length, (field, wire, range) => {
+    if (field !== 3 || wire !== 2) return;
+    let name = '', extent = 4096;
+    const keys = [], values = [], featureRanges = [];
+    readFields(range[0], range[1], (f, w, v) => {
+      if (f === 1) name = text(v); else if (f === 2) featureRanges.push(v); else if (f === 3) keys.push(text(v)); else if (f === 4) values.push(v); else if (f === 5) extent = v;
+    });
+    if (!layerNames.includes(name)) return;
+    const idKey = keys.indexOf('id');
+    const features = new Map();
+    for (const featureRange of featureRanges) {
+      let tags = [], type = 0, geometry = [];
+      readFields(featureRange[0], featureRange[1], (f, w, v) => { if (f === 2) tags = packed(v); else if (f === 3) type = v; else if (f === 4) geometry = packed(v); });
+      if (type !== 3 || idKey < 0) continue;
+      let id = null;
+      for (let i = 0; i + 1 < tags.length; i += 2) {
+        if (tags[i] !== idKey) continue;
+        readFields(values[tags[i + 1]][0], values[tags[i + 1]][1], (f, w, v) => { if (f === 1) id = text(v); });
+      }
+      if (!id) continue;
+      const rings = [];
+      let ring = null, x = 0, y = 0;
+      for (let i = 0; i < geometry.length;) {
+        const command = geometry[i++], id2 = command & 7, count = Math.floor(command / 8);
+        if (id2 === 7) { if (ring) { ring.push(ring[0]); rings.push(ring); ring = null; } continue; }
+        for (let k = 0; k < count; k++) {
+          const dx = geometry[i++], dy = geometry[i++];
+          x += (dx >> 1) ^ -(dx & 1); y += (dy >> 1) ^ -(dy & 1);
+          if (id2 === 1) { if (ring) rings.push(ring); ring = []; }
+          ring.push([x, y]);
+        }
+      }
+      if (ring) rings.push(ring);
+      const world = 2 ** zoom;
+      const lngLat = ([px, py]) => [(tileX + px / extent) / world * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (tileY + py / extent) / world))) * 180 / Math.PI];
+      const polygons = [];
+      for (const r of rings) {
+        let area = 0;
+        for (let i = 0; i + 1 < r.length; i++) area += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1];
+        const converted = r.map(lngLat);
+        if (area > 0 || !polygons.length) polygons.push([converted]); else polygons[polygons.length - 1].push(converted);
+      }
+      if (polygons.length) features.set(id, polygons.length === 1 ? { type: 'Polygon', coordinates: polygons[0] } : { type: 'MultiPolygon', coordinates: polygons });
+    }
+    result.set(name, features);
+  });
+  return result;
+}
+
+function nativeTileCovering(lng, lat) {
+  const world = 2 ** NATIVE_ROOF_ZOOM;
+  const x = Math.floor((lng + 180) / 360 * world);
+  const y = Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * world);
+  return [Math.max(0, Math.min(world - 1, x)), Math.max(0, Math.min(world - 1, y))];
+}
+
+// Starts loading the native tiles under a bounding box; returns true when something new was requested.
+function requestNativeRoofTiles(bounds) {
+  const archive = archives.get('buildings');
+  if (!archive || !bounds) return false;
+  const [x0, y0] = nativeTileCovering(bounds[0], bounds[3]), [x1, y1] = nativeTileCovering(bounds[2], bounds[1]);
+  let requested = false;
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) {
+      const key = `${NATIVE_ROOF_ZOOM}/${x}/${y}`;
+      if (nativeRoofTiles.has(key)) continue;
+      if (nativeRoofTiles.size >= NATIVE_ROOF_TILE_LIMIT) { for (const old of [...nativeRoofTiles.keys()].slice(0, 8)) nativeRoofTiles.delete(old); nativeRoofGeometry.clear(); }
+      nativeRoofTiles.set(key, 'loading');
+      requested = true;
+      archive.getZxy(NATIVE_ROOF_ZOOM, x, y).then(async tile => {
+        if (!tile) { nativeRoofTiles.set(key, 'done'); return; }
+        let bytes = new Uint8Array(tile.data);
+        if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+        const layers = decodeVectorTile(bytes, x, y, NATIVE_ROOF_ZOOM, ['building', 'building_part']);
+        for (const features of layers.values()) for (const [id, geometry] of features) {
+          const previous = nativeRoofGeometry.get(id);
+          if (!previous || geometryArea(geometry) > geometryArea(previous)) nativeRoofGeometry.set(id, geometry);
+        }
+        nativeRoofTiles.set(key, 'done');
+        scheduleRoofUpdate();
+      }).catch(error => { console.warn('Native roof tile failed:', error); nativeRoofTiles.set(key, 'failed'); });
+    }
+  }
+  return requested;
+}
+
+function geometryArea(geometry) {
+  const b = geometryBounds(geometry);
+  return (b[2] - b[0]) * (b[3] - b[1]);
+}
+
 function roofSignature(geometry) {
   const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
   const first = polygons[0]?.[0]?.[0];
@@ -2285,6 +2404,12 @@ class ShapedRoofs {
     }
     const center = this.map.getCenter();
     const origin = maplibregl.MercatorCoordinate.fromLngLat(center);
+    for (const entry of candidates.values()) {
+      if (roofPiecesAreComplete(entry)) continue;
+      const whole = nativeRoofGeometry.get(entry.p.id);
+      if (whole) mergeRoofPieces(entry, whole);
+      if (!roofPiecesAreComplete(entry)) requestNativeRoofTiles(entry.bounds);
+    }
     const entries = [...candidates.values()].filter(roofPiecesAreComplete).map(entry => {
       const first = (entry.geometry.type === 'Polygon' ? entry.geometry.coordinates : entry.geometry.coordinates[0])[0][0];
       const m = maplibregl.MercatorCoordinate.fromLngLat(first);
