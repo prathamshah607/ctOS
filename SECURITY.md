@@ -15,6 +15,7 @@ ctOS is a static site with no server, accounts, cookies or API keys. Hardening i
 
 Nothing that drifts is edited by hand:
 
+- \`scripts/update.mjs\` also refreshes Overture's own vocabulary: the Places taxonomy (\`taxonomy.csv\`, the ~2,300 categories, for the release Overture's docs name) and \`overture-schema.json\` (road, rail, building, infrastructure, water and facade-material classes and subtypes, read from Overture's published JSON schemas, plus the taxonomy's top-level place groups). The app loads \`overture-schema.json\` at startup; labels, colours and groupings in \`app.js\` are presentation only, so new values show up automatically and removed ones disappear. Values are validated against a strict pattern before they reach the page.
 - \`scripts/update.mjs\` fetches the latest Overture release (only if its tiles exist), the newest stable version of each vendored library within its current major version (verified against the npm registry's sha512 digest), and rewrites the Subresource Integrity hashes. \`--check\` reports without changing anything.
 - \`.github/workflows/weekly-update.yml\` runs it every Monday, runs the tests, and opens a pull request. It never pushes to \`master\`. Enable *Settings → Actions → General → Allow GitHub Actions to create and approve pull requests* for this to work.
 - \`.github/workflows/ci.yml\` tests every push and pull request. \`tests/security.test.cjs\` fails if an SRI hash is stale, a third-party script appears, or the CSP in \`index.html\` and \`_headers\` diverge.

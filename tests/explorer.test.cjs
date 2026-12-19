@@ -19,13 +19,44 @@ const context = vm.createContext({ console, document, setTimeout, clearTimeout }
 vm.runInContext(app, context);
 const evaluate = expression => vm.runInContext(expression, context);
 
-test('bundled taxonomy contains all 2,302 categories and their hierarchy', () => {
+test('bundled taxonomy is complete, unique and hierarchical', () => {
   const csv = fs.readFileSync(path.join(root, 'taxonomy.csv'), 'utf8');
   const rows = evaluate('rowsFromTaxonomyCsv')(csv);
-  assert.equal(rows.length, 2302);
-  assert.equal(rows.filter(row => !row.parent).length, 13);
-  assert.equal(rows.find(row => row.id === 'fortune_telling').parent, 'spiritual_advising');
+  const schema = JSON.parse(fs.readFileSync(path.join(root, 'overture-schema.json'), 'utf8'));
+  assert.equal(rows.length, csv.trim().split('\n').length - 1);
+  assert.equal(rows.length, schema.taxonomyCount);
+  assert.equal(rows.filter(row => !row.parent).length, schema.placeGroups.length);
   assert.equal(new Set(rows.map(row => row.id)).size, rows.length);
+  const ids = new Set(rows.map(row => row.id));
+  for (const row of rows) assert.ok(!row.parent || ids.has(row.parent), `${row.id} has missing parent ${row.parent}`);
+});
+
+test('overture-schema.json drives the filter vocabulary, adding and removing values', () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(root, 'overture-schema.json'), 'utf8'));
+  const groups = evaluate('groups');
+  const same = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+  const before = JSON.stringify(groups.roads.items);
+  evaluate('applyOvertureSchema')({
+    roadClass: ['motorway', 'brand_new_class', 'unknown'], waterClass: ['lake', 'new_water'],
+    buildingClass: ['church', 'new_building'], placeGroups: [{ id: 'food_and_drink', label: 'Food' }, { id: 'new_group', label: 'New group' }],
+    taxonomyCount: 3000, facadeMaterial: ['brick', 'new_material'], infrastructureClass: ['bench', 'new_thing'],
+  });
+  same(groups.roads.items.map(item => item[0]), ['motorway', 'brand_new_class', 'unknown']); // map() result is a vm-realm array
+  assert.match(groups.roads.items[1][2], /^#[0-9a-f]{6}$/);
+  assert.equal(groups.roads.items[0][2], JSON.parse(before)[0][2], 'existing colours are kept');
+  same(evaluate('waterClasses'), ['lake', 'new_water']);
+  same(evaluate('buildingClasses').map(item => item[0]), ['church', 'new_building', 'other']);
+  same(evaluate('placeGroups').map(item => item[0]), ['food_and_drink', 'new_group', 'uncategorized']);
+  same(evaluate('facilityClassList'), ['bench', 'new_thing']);
+  assert.equal(evaluate('facilityClassSubtype').get('new_thing'), 'unknown');
+  assert.equal(evaluate('state').selected.roads.size, 3);
+  assert.equal(evaluate('taxonomyCount'), 3000);
+  // hostile or malformed values never reach the page
+  evaluate('applyOvertureSchema')({ waterClass: ['"><img src=x onerror=alert(1)>'], roadClass: 'nope' });
+  same(evaluate('waterClasses'), ['lake', 'new_water']);
+  evaluate('applyOvertureSchema')(schema);
+  assert.equal(evaluate('taxonomyCount'), schema.taxonomyCount);
+  same(evaluate('waterClasses'), schema.waterClass);
 });
 
 test('all published feature types have a visible or optional map layer', () => {

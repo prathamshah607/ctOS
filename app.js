@@ -7,6 +7,7 @@ const TILE_ROOT = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.
 const GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
 const FONT = ['Noto Sans Regular'];
 const TAXONOMY_CSV = './taxonomy.csv';
+const OVERTURE_SCHEMA_JSON = './overture-schema.json';
 const EMPTY_FEATURES = { type: 'FeatureCollection', features: [] };
 const MAP_THEME_KEY = 'ctos-map-theme';
 const mapThemes = {
@@ -177,6 +178,82 @@ let taxonomyLoaded = false;
 let taxonomyError = false;
 let taxonomyRequested = false;
 let taxonomyPath = [];
+let taxonomyCount = 2302;
+
+// ---- Vocabulary derived from Overture ---------------------------------------------------------
+// Which values exist (classes, subtypes, materials, taxonomy groups) comes from overture-schema.json, which
+// scripts/update.mjs regenerates from Overture's published schema and taxonomy. The labels, colours and groupings
+// written above are presentation only: a value the file adds appears automatically with a generated label and colour,
+// and a value Overture removes disappears. The lists above are the offline fallback.
+const SCHEMA_VALUE = /^[a-z0-9][a-z0-9_.\-]{0,63}$/;
+
+function generatedColor(name) {
+  let hash = 2166136261;
+  for (const character of name) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619) >>> 0;
+  const hue = hash % 360, saturation = 0.42, lightness = 0.7;
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+  const channel = offset => {
+    const k = (offset + hue / 30) % 12;
+    return Math.round(255 * (lightness - (chroma / 2) * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return `#${[0, 8, 4].map(offset => channel(offset).toString(16).padStart(2, '0')).join('')}`;
+}
+
+// Rewrites `list` in place (other code holds references) so it holds exactly `values`, keeping existing entries'
+// presentation, appending new ones, and leaving any `pinned` entries (like "unknown") last.
+function syncList(list, values, make, pinned = () => false) {
+  const wanted = new Set(values);
+  const kept = list.filter(entry => wanted.has(entry[0]) && !pinned(entry));
+  const have = new Set(kept.map(entry => entry[0]));
+  const added = values.filter(value => !have.has(value) && !pinned([value])).map(make);
+  const tail = list.filter(pinned);
+  list.splice(0, list.length, ...kept, ...added, ...tail);
+}
+
+function validValues(value) {
+  return Array.isArray(value) && value.length > 0 && value.length < 1000 && value.every(item => typeof item === 'string' && SCHEMA_VALUE.test(item)) ? value : null;
+}
+
+function applyOvertureSchema(schema) {
+  if (!schema || typeof schema !== 'object') return;
+  const colorPair = value => [value, generatedColor(value)];
+  const item = value => [value, humanize(value), generatedColor(value)];
+  const isUnknown = entry => entry[0] === 'unknown';
+  const sync = (key, group) => { const values = validValues(schema[key]); if (values) syncList(groups[group].items, values, item, isUnknown); };
+  sync('roadClass', 'roads'); sync('railClass', 'rail'); sync('buildingSubtype', 'buildings');
+  sync('infrastructureSubtype', 'facilities'); sync('waterSubtype', 'water');
+
+  const water = validValues(schema.waterClass);
+  if (water) waterClasses.splice(0, waterClasses.length, ...water);
+  const buildings = validValues(schema.buildingClass);
+  if (buildings) syncList(buildingClasses, buildings, value => [value, humanize(value)], entry => entry[0] === 'other');
+  const facade = validValues(schema.facadeMaterial);
+  if (facade) syncList(facadeMaterials, facade, colorPair);
+  const infrastructure = validValues(schema.infrastructureClass);
+  if (infrastructure) {
+    const subtypes = new Set(groups.facilities.items.map(entry => entry[0]));
+    const hinted = new Map(facilityClassSubtype);
+    facilityClassSubtype.clear();
+    for (const value of infrastructure) facilityClassSubtype.set(value, hinted.get(value) || (subtypes.has(value) ? value : 'unknown'));
+    facilityClassList.splice(0, facilityClassList.length, ...facilityClassSubtype.keys());
+  }
+  if (Array.isArray(schema.placeGroups)) {
+    const rows = schema.placeGroups.filter(row => row && SCHEMA_VALUE.test(row.id) && typeof row.label === 'string');
+    if (rows.length) syncList(placeGroups, rows.map(row => row.id), id => [id, rows.find(row => row.id === id).label.slice(0, 60), generatedColor(id)], entry => entry[0] === 'uncategorized');
+  }
+  if (Number.isInteger(schema.taxonomyCount) && schema.taxonomyCount > 0) taxonomyCount = schema.taxonomyCount;
+
+  for (const [key, group] of Object.entries(groups)) state.selected[key] = new Set(key === 'facilities' ? [] : group.items.map(entry => entry[0]));
+  state.selectedBuildingClasses = new Set(buildingClasses.map(entry => entry[0]));
+}
+
+async function loadOvertureSchema() {
+  try {
+    const response = await fetch(OVERTURE_SCHEMA_JSON, { credentials: 'omit', signal: AbortSignal.timeout(4000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    applyOvertureSchema(await response.json());
+  } catch (error) { console.warn('Using built-in Overture vocabulary:', error); }
+}
 
 function mixHex(a, b, amount) {
   const channels = [1, 3, 5].map(index => Math.round(parseInt(a.slice(index, index + 2), 16) * (1 - amount) + parseInt(b.slice(index, index + 2), 16) * amount));
@@ -544,7 +621,7 @@ function placeControlsMarkup() {
         <p class="control-explainer compact">Select a group or browse specific categories. These filters work together.</p>
         <div id="place-groups" class="place-groups">${placeGroups.map(([id, label, color]) => `<button type="button" data-place-group="${id}" style="--group-color:${featureColor(color)}">${label}</button>`).join('')}</div>
         <div class="taxonomy-head"><strong>Browse categories</strong><span id="taxonomy-count">Loading…</span></div>
-        <input id="place-taxonomy-search" type="search" placeholder="Search all 2,302 categories…" autocomplete="off" aria-label="Search place categories">
+        <input id="place-taxonomy-search" type="search" placeholder="Search all ${taxonomyCount.toLocaleString()} categories…" autocomplete="off" aria-label="Search place categories">
         <div id="taxonomy-selected" class="selected-categories"></div>
         <div id="taxonomy-breadcrumb" class="taxonomy-breadcrumb"></div>
         <div id="taxonomy-browser" class="taxonomy-browser" aria-live="polite">Loading category directory…</div>
@@ -632,7 +709,7 @@ function buildControls() {
     <section class="layer-card places-entry" data-card="places">
       <button class="layer-card-head" type="button" data-open-places aria-controls="places-panel" aria-expanded="false">
         <span class="layer-icon">◉</span><span class="layer-card-title">Places discovery<span class="layer-card-sub">Find places and browse categories</span></span>
-        <span class="card-count" id="place-category-count">2,302</span><span class="card-chevron" aria-hidden="true">→</span>
+        <span class="card-count" id="place-category-count">${taxonomyCount.toLocaleString()}</span><span class="card-chevron" aria-hidden="true">→</span>
       </button>
     </section>
     <section class="layer-card collapsed" data-card="context">
@@ -803,7 +880,7 @@ function renderTaxonomy() {
   const shown = sorted.slice(0, 100);
   const count = document.getElementById('taxonomy-count');
   count.textContent = taxonomyLoaded ? `${rows.length.toLocaleString()} categories` : taxonomyError ? 'Showing categories in view' : 'Loading directory…';
-  document.getElementById('place-category-count').textContent = taxonomyLoaded ? rows.length.toLocaleString() : '2,302';
+  document.getElementById('place-category-count').textContent = taxonomyLoaded ? rows.length.toLocaleString() : taxonomyCount.toLocaleString();
   const breadcrumb = document.getElementById('taxonomy-breadcrumb');
   breadcrumb.innerHTML = `<button type="button" data-taxonomy-level="0">All categories</button>${taxonomyPath.map((id, index) => ` <span>›</span> <button type="button" data-taxonomy-level="${index + 1}">${escapeHtml(humanize(id))}</button>`).join('')}`;
   const selected = document.getElementById('taxonomy-selected');
@@ -2509,6 +2586,7 @@ function registerPmtilesArchives(protocol, release) {
 }
 
 async function main() {
+  await loadOvertureSchema();
   buildControls(); bindControls(); renderTaxonomy();
   if (!globalThis.pmtiles?.Protocol) { setStatus('PMTiles library could not load. Check your connection.'); return; }
   const release = await resolveRelease();

@@ -22,7 +22,7 @@ node --test tests/*.test.cjs
 
 ## How it works
 
-`index.html`, `styles.css`, and `app.js` make up the interface. `geocoder.mjs`, `geocode-providers.mjs`, and `geocode-cache.mjs` power the city and coordinate search. `cities.tsv` is the bundled city index; `taxonomy.csv` is the bundled Places taxonomy. The map uses public Overture PMTiles and checks Overture STAC for the latest release. Browser storage retains the selected appearance and last known release.
+`index.html`, `styles.css`, and `app.js` make up the interface. `geocoder.mjs`, `geocode-providers.mjs`, and `geocode-cache.mjs` power the city and coordinate search. `overture-schema.json` lists the classes, subtypes and materials the filters offer; both it and `taxonomy.csv` are regenerated weekly from Overture's published schema and taxonomy by `scripts/update.mjs`. `cities.tsv` is the bundled city index; `taxonomy.csv` is the bundled Places taxonomy. The map uses public Overture PMTiles and checks Overture STAC for the latest release. Browser storage retains the selected appearance and last known release.
 
 You can host the files on any static host that serves them over HTTPS. Keep the directory structure intact so relative paths to fonts, data, and modules resolve. For a production service, generate and host your own tiles: [Overture says its public PMTiles are for inspection and may change or become unavailable without notice](https://docs.overturemaps.org/getting-data/cloud-sources/).
 

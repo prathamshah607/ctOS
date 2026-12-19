@@ -4,6 +4,9 @@
 //   2. vendored libraries in vendor/ (newest stable release within the SAME major version,
 //      downloaded from the npm registry and verified against the registry's sha512 digest)
 //   3. the Subresource Integrity hashes in index.html
+//   4. taxonomy.csv: Overture's official Places taxonomy (the ~2,300 categories), for the release the docs name
+//   5. overture-schema.json: every class / subtype / material list the app filters on, read from Overture's
+//      published JSON schemas, plus the taxonomy's top-level groups. The app loads it at startup.
 // Usage: node scripts/update.mjs [--check]   (--check changes nothing, exits 1 if updates exist)
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -80,6 +83,75 @@ if (!check) {
     html = html.replace(new RegExp(`(\\./vendor/${file.replace(/\./g, '\\.')}" integrity=")[^"]*`), `$1${hash}`);
   }
   write('index.html', html);
+}
+
+
+// 4. Places taxonomy -------------------------------------------------------------
+{
+  const mdx = await (await get('https://raw.githubusercontent.com/OvertureMaps/docs/main/docs/guides/places/taxonomy-explorer.mdx')).text();
+  const release = mdx.match(/CSV files for the `(\d{4}-\d{2}-\d{2}\.\d+)` release/)?.[1];
+  if (!release) throw new Error('Could not find the taxonomy release in the Overture docs; update scripts/update.mjs');
+  const csv = await (await get(`https://labs.overturemaps.org/web-tools/taxonomy-explorer/taxonomy/${release}/taxonomy.csv`)).text();
+  const lines = csv.trim().split(/\r?\n/);
+  if (lines[0] !== 'taxonomy,primary,displayName,level,isBasic,basicCategory' || lines.length < 1000) throw new Error('Downloaded taxonomy.csv has an unexpected shape; refusing to use it.');
+  const current = fs.existsSync(path.join(root, 'taxonomy.csv')) ? read('taxonomy.csv') : '';
+  if (current !== csv.trim() + '\n' && current !== csv) {
+    write('taxonomy.csv', csv.endsWith('\n') ? csv : `${csv}\n`);
+    changes.push(`Places taxonomy → ${release} (${lines.length - 1} categories)`);
+  }
+  const sha = createHash('sha256').update(fs.readFileSync(path.join(root, 'taxonomy.csv'))).digest('hex');
+  const month = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${release.slice(0, 10)}T00:00:00Z`));
+  let readme = read('README.md');
+  readme = readme
+    .replace(/[\d,]+-category Places taxonomy \([^)]*\)/, `${(lines.length - 1).toLocaleString('en-US')}-category Places taxonomy (${month})`)
+    .replace(/for release `[\d.-]+`; SHA-256: `[0-9a-f]{64}`/, `for release \`${release}\`; SHA-256: \`${sha}\``);
+  write('README.md', readme);
+  globalThis.taxonomy = { release, lines };
+}
+
+// 5. Overture schema vocabulary --------------------------------------------------
+{
+  const raw = 'https://raw.githubusercontent.com/OvertureMaps/schema/main/packages';
+  const load = async file => (await (await get(`${raw}/${file}`)).json()).$defs;
+  const [infra, water, building, segment] = await Promise.all([
+    load('overture-schema-theme-base/tests/infrastructure_baseline_schema.json'),
+    load('overture-schema-theme-base/tests/water_baseline_schema.json'),
+    load('overture-schema-theme-buildings/tests/building_baseline_schema.json'),
+    load('overture-schema-theme-transportation/tests/segment_baseline_schema.json'),
+  ]);
+  const values = (defs, name) => {
+    const list = defs?.[name]?.enum;
+    if (!Array.isArray(list) || !list.length || !list.every(v => typeof v === 'string' && /^[a-z0-9][a-z0-9_.\-]{0,63}$/.test(v))) throw new Error(`Schema enum ${name} is missing or malformed; update scripts/update.mjs`);
+    return list;
+  };
+  const placeGroups = globalThis.taxonomy.lines.slice(1).map(line => line.split(',')).filter(cols => cols[3] === '0').map(cols => ({ id: cols[1], label: cols[2] }));
+  const schema = {
+    roadClass: values(segment, 'RoadClass'),
+    railClass: values(segment, 'RailClass'),
+    buildingSubtype: values(building, 'BuildingSubtype'),
+    buildingClass: values(building, 'BuildingClass'),
+    facadeMaterial: values(building, 'FacadeMaterial'),
+    infrastructureSubtype: values(infra, 'InfrastructureSubtype'),
+    infrastructureClass: values(infra, 'InfrastructureClass'),
+    waterSubtype: values(water, 'WaterSubtype'),
+    waterClass: values(water, 'WaterClass'),
+    placeGroups,
+    taxonomyRelease: globalThis.taxonomy.release,
+    taxonomyCount: globalThis.taxonomy.lines.length - 1,
+  };
+  const text = `${JSON.stringify(schema, null, 2)}\n`;
+  const file = 'overture-schema.json';
+  const before = fs.existsSync(path.join(root, file)) ? read(file) : '';
+  if (before !== text) {
+    const old = before ? JSON.parse(before) : {};
+    for (const [key, list] of Object.entries(schema)) {
+      if (!Array.isArray(list) || typeof list[0] !== 'string') continue;
+      const added = list.filter(v => !(old[key] || []).includes(v)), removed = (old[key] || []).filter(v => !list.includes(v));
+      if (added.length || removed.length) changes.push(`${key}: ${[...added.map(v => `+${v}`), ...removed.map(v => `-${v}`)].join(' ')}`);
+    }
+    write(file, text);
+    if (!changes.some(c => c.startsWith('overture-schema'))) changes.push('overture-schema.json refreshed');
+  }
 }
 
 if (changes.length) console.log(changes.map(c => `- ${c}`).join('\n'));
