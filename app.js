@@ -2629,7 +2629,7 @@ async function main() {
   setTimeout(() => { if (!hadTileError && map?.getLayer('roads')) setStatus('', false); }, 12000);
   map.on('error', event => {
     console.error('Map error:', event.error);
-    if (!hadTileError) { hadTileError = true; setStatus('Some map data did not load. Check your connection or try another city.'); }
+    if (!hadTileError) { hadTileError = true; setStatus(`Some map data did not load. Check your connection or try another city. (${String(event.error?.message || event.error || 'unknown error').slice(0, 160)})`); }
   });
   map.on('movestart', cancelPrefetch);
   map.on('idle', schedulePrefetch);

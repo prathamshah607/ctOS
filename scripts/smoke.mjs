@@ -15,7 +15,7 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' }).end(fs.readFileSync(file));
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const url = `http://127.0.0.1:${server.address().port}/`;
+const url = process.env.SMOKE_URL || `http://127.0.0.1:${server.address().port}/`; // SMOKE_URL=https://... tests a deployed site
 const bin = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].find(name => spawnSync(name, ['--version']).status === 0);
 if (!bin) { console.error('No Chrome found'); process.exit(2); }
 
@@ -42,10 +42,12 @@ socket.onmessage = ({ data }) => {
   if (message.id && pending.has(message.id)) { pending.get(message.id)(message); pending.delete(message.id); return; }
   if (message.method === 'Runtime.consoleAPICalled') messages.push(`${message.params.type}: ${message.params.args.map(a => a.value ?? a.description ?? '').join(' ')}`);
   if (message.method === 'Runtime.exceptionThrown') messages.push(`exception: ${message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text}`);
+  if (process.env.SMOKE_VERBOSE && message.method === 'Network.loadingFailed') messages.push(`netfail: ${message.params.errorText} ${message.params.blockedReason || ''} ${message.params.corsErrorStatus?.corsError || ''}`);
+  if (process.env.SMOKE_VERBOSE && message.method === 'Network.responseReceived') messages.push(`net ${message.params.response.status} ${message.params.response.url.slice(0, 110)}`);
   if (message.method === 'Log.entryAdded') messages.push(`${message.params.entry.level}: ${message.params.entry.text} ${message.params.entry.url || ''}`);
 };
 const send = (method, params = {}) => new Promise(resolve => { const id = nextId++; pending.set(id, resolve); socket.send(JSON.stringify({ id, method, params })); });
-await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
+await send('Network.enable'); await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
 await send('Page.navigate', { url });
 await new Promise(resolve => setTimeout(resolve, 12000));
 const probe = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => ({
@@ -56,6 +58,7 @@ const probe = await send('Runtime.evaluate', { returnByValue: true, expression: 
 clearTimeout(watchdog);
 cleanup();
 
+if (process.env.SMOKE_VERBOSE) console.log(JSON.stringify(probe.result?.result?.value) + '\n' + messages.filter(m => !/Mixing deprecated|GPU stall/.test(m)).join('\n'));
 const result = probe.result?.result?.value || { controls: ['(page did not evaluate)'], canvas: false, status: '' };
 const problems = [];
 const log = messages.join('\n');
