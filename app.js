@@ -113,6 +113,31 @@ const groups = {
   },
 };
 
+// Overture documents `class` as one flat list. Subtype is only a presentation grouping here: the
+// map filter matches on class alone, and classes seen in loaded tiles override this guess.
+const facilityClassGroups = {
+  pedestrian: 'artwork atm bench bicycle_parking bicycle_rental boardwalk crossing drinking_water fountain information lighting parking_space pedestrian_crossing picnic_table planter post_box street_lamp toilets vending_machine viewpoint waste_basket',
+  transit: 'bus_route bus_station bus_stop platform railway_halt railway_station stop stop_position subway_station',
+  transportation: 'charging_station motorcycle_parking motorway_junction parking parking_entrance toll_booth traffic_signals give_way',
+  airport: 'airport airport_gate airstrip apron helipad heliport international_airport launchpad military_airport municipal_airport private_airport regional_airport runway seaplane_airport stopway taxilane taxiway terminal',
+  aerialway: 'aerialway_station cable_car chair_lift drag_lift gondola goods j-bar magic_carpet mixed_lift platter pylon rope_tow t-bar zip_line',
+  barrier: 'barrier block bollard border_control bump_gate bus_trap cable_barrier cattle_grid chain city_wall cycle_barrier defensive entrance fence full-height_turnstile gate guard_rail hampshire_gate hedge height_restrictor jersey_barrier kerb kissing_gate lift_gate retaining_wall sally_port stile swing_gate wall',
+  bridge: 'bridge bridge_support cantilever covered movable trestle viaduct',
+  communication: 'cable_distribution communication_line communication_pole communication_tower mobile_phone_tower monitoring radar',
+  emergency: 'fire_hydrant siren',
+  manhole: 'manhole',
+  pier: 'pier breakwater',
+  quay: 'quay',
+  power: 'catenary_mast generator heliostat insulator lightning_protection minor_line power_line power_pole power_tower substation switch transformer utility_pole',
+  recreation: 'camp_site roller_coaster diving',
+  tower: 'bell_tower minaret observation silo storage_tank watchtower water_tower gasometer',
+  utility: 'cable cooling hose pipeline plant street_cabinet connection',
+  waste_management: 'recycling waste_disposal sewer',
+  water: 'aqueduct dam ditch drain reservoir_covered weir',
+};
+const facilityClassSubtype = new Map(Object.entries(facilityClassGroups).flatMap(([subtype, list]) => list.split(' ').map(value => [value, subtype])));
+const facilityClassList = [...facilityClassSubtype.keys()];
+
 const buildingClasses = `agricultural allotment_house apartments barn beach_hut boathouse bridge_structure bungalow bunker cabin carport cathedral chapel church civic college commercial cowshed detached digester dormitory dwelling_house factory farm farm_auxiliary fire_station garage garages ger glasshouse government grandstand greenhouse guardhouse hangar hospital hotel house houseboat hut industrial kindergarten kiosk library manufacture military monastery mosque office outbuilding parking pavilion post_office presbytery public religious residential retail roof school semi semidetached_house service shed shelter shrine silo slurry_tank sports_centre sports_hall stable stadium static_caravan stilt_house storage_tank sty supermarket synagogue temple terrace toilets train_station transformer_tower transportation trullo university warehouse wayside_shrine`.split(' ').map(value => [value, humanize(value)]);
 buildingClasses.push(['other', 'Other or unrecorded']);
 
@@ -122,6 +147,9 @@ const state = {
   selectedBuildingClasses: new Set(buildingClasses.map(item => item[0])),
   options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: false, bathymetry: false, landPoints: false, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: false, connectors: false, ferries: true, buildingParts: false, roofDetails: true },
   waterClasses: new Set(),
+  facilityClasses: new Set(),
+  observedFacilities: new Map(),
+  facilityViewOnly: true,
   placeCategories: new Set(),
   placeGroup: '',
   placeQuery: '',
@@ -216,6 +244,12 @@ function waterFilter() {
   if (state.waterClasses.size) filters.push(['in', ['coalesce', ['get', 'class'], 'unknown'], ['literal', [...state.waterClasses]]]);
   if (!state.options.waterIntermittent) filters.push(['!=', ['get', 'is_intermittent'], true]);
   return filters.length === 1 ? filters[0] : ['all', ...filters];
+}
+
+function facilityFilter() {
+  const subtypes = selectionFilter('facilities', 'subtype');
+  if (!state.facilityClasses.size) return subtypes;
+  return ['all', subtypes, ['in', ['coalesce', ['get', 'class'], 'unknown'], ['literal', [...state.facilityClasses]]]];
 }
 
 function placeColor() {
@@ -343,9 +377,9 @@ function buildStyle(release) {
       { id: 'building-part-shaped-walls', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building_part', filter: lf['building-part-shaped-walls'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(true), 'fill-extrusion-height': shapedWallHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': partOpacity() } },
       { id: 'building-shaped-pick', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', filter: lf['building-shaped-pick'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': '#000000', 'fill-extrusion-height': buildingHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': 0 } },
       { id: 'building-part-shaped-pick', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building_part', filter: lf['building-part-shaped-pick'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': '#000000', 'fill-extrusion-height': buildingHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': 0 } },
-      { id: 'facility-areas', type: 'fill', source: 'base', 'source-layer': 'infrastructure', filter: ['all', ['==', ['geometry-type'], 'Polygon'], selectionFilter('facilities', 'subtype')], paint: { 'fill-color': colorExpression('facilities', 'subtype'), 'fill-opacity': 0.42, 'fill-outline-color': '#9bc6b5' } },
-      { id: 'facility-lines', type: 'line', source: 'base', 'source-layer': 'infrastructure', filter: ['all', ['==', ['geometry-type'], 'LineString'], selectionFilter('facilities', 'subtype')], paint: { 'line-color': colorExpression('facilities', 'subtype'), 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1, 17, 2.8] } },
-      { id: 'facility-points', type: 'circle', source: 'base', 'source-layer': 'infrastructure', filter: ['all', ['==', ['geometry-type'], 'Point'], selectionFilter('facilities', 'subtype')], paint: { 'circle-color': colorExpression('facilities', 'subtype'), 'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2, 16, 4.8], 'circle-stroke-color': '#142527', 'circle-stroke-width': 1.2 } },
+      { id: 'facility-areas', type: 'fill', source: 'base', 'source-layer': 'infrastructure', filter: ['all', ['==', ['geometry-type'], 'Polygon'], facilityFilter()], paint: { 'fill-color': colorExpression('facilities', 'subtype'), 'fill-opacity': 0.42, 'fill-outline-color': '#9bc6b5' } },
+      { id: 'facility-lines', type: 'line', source: 'base', 'source-layer': 'infrastructure', filter: ['all', ['==', ['geometry-type'], 'LineString'], facilityFilter()], paint: { 'line-color': colorExpression('facilities', 'subtype'), 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1, 17, 2.8] } },
+      { id: 'facility-points', type: 'circle', source: 'base', 'source-layer': 'infrastructure', filter: ['all', ['==', ['geometry-type'], 'Point'], facilityFilter()], paint: { 'circle-color': colorExpression('facilities', 'subtype'), 'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2, 16, 4.8], 'circle-stroke-color': '#142527', 'circle-stroke-width': 1.2 } },
       { id: 'places-fetch', type: 'circle', source: 'places', 'source-layer': 'place', layout: { visibility: 'none' }, paint: { 'circle-radius': 0, 'circle-opacity': 0 } },
       { id: 'places', type: 'circle', source: 'place-results', layout: { visibility: 'none' }, paint: { 'circle-color': placeColor(), 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 4, 18, 6], 'circle-stroke-color': '#112326', 'circle-stroke-width': 1.5 } },
       { id: 'addresses', type: 'circle', source: 'addresses', 'source-layer': 'address', minzoom: 15, layout: { visibility: 'none' }, paint: { 'circle-color': '#edb5bd', 'circle-radius': 2.6, 'circle-opacity': 0.78, 'circle-stroke-color': '#112326', 'circle-stroke-width': 0 } },
@@ -434,9 +468,9 @@ function applyState() {
   map.setPaintProperty('building-part-shaped-walls', 'fill-extrusion-color', buildingColor(true));
   for (const id of ['road-casing', 'roads', 'road-labels']) map.setFilter(id, roadFilter());
   for (const id of ['rail-casing', 'rail']) map.setFilter(id, railFilter());
-  const facilityFilter = selectionFilter('facilities', 'subtype');
+  const facilities = facilityFilter();
   for (const [id, geometry] of [['facility-areas', 'Polygon'], ['facility-lines', 'LineString'], ['facility-points', 'Point']]) {
-    map.setFilter(id, ['all', ['==', ['geometry-type'], geometry], facilityFilter]);
+    map.setFilter(id, ['all', ['==', ['geometry-type'], geometry], facilities]);
   }
   const water = waterFilter();
   map.setFilter('water-fill', ['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get', 'subtype'], 'physical'], water]);
@@ -480,10 +514,8 @@ function escapeHtml(value) {
 }
 
 function placeControlsMarkup() {
-  return `<section class="places-panel" id="places-panel" aria-label="Places discovery" hidden>
+  return `<section class="detail-section places-panel" id="places-panel" data-detail="places" data-title="Places discovery" aria-label="Places discovery" hidden>
     <div class="places-panel-head">
-      <div class="places-panel-nav"><button type="button" class="places-back" data-close-places>← <span>ALL LAYERS</span></button><button type="button" class="icon-button places-collapse" data-collapse-sidebar aria-label="Collapse sidebar" title="Collapse sidebar">×</button></div>
-      <h2>Places discovery</h2>
       <p>Find places in this view or choose a category to display.</p>
     </div>
     <div class="places-panel-scroll">
@@ -513,24 +545,40 @@ function placeControlsMarkup() {
   </section>`;
 }
 
+function detailSectionsMarkup() {
+  const allNone = (name) => `<div class="class-details-actions"><button type="button" data-${name}-all>All</button><button type="button" data-${name}-none>None</button></div>`;
+  const buildings = `<section class="detail-section" data-detail="buildings" data-title="Buildings" hidden>
+    <div class="detail-block"><h3>COLOUR</h3>
+      <select id="building-color" aria-label="Building colour"><option value="function">By function</option><option value="facade_color">Recorded facade colour</option><option value="facade_material">Facade material</option></select>
+      <p class="control-explainer compact">Function swatches in the left panel are also filters. Recorded colours and materials appear where the tile has them.</p></div>
+    <div class="detail-block"><h3>BUILDING TYPE <span data-detail-count="buildings"></span></h3>
+      ${allNone('class')}
+      <input id="building-class-search" class="class-search" type="search" placeholder="Find a building type…" autocomplete="off" aria-label="Search building types">
+      <div class="item-grid">${buildingClasses.map(([value, label]) => `<label class="layer-item"><input type="checkbox" data-building-class value="${value}" checked><span>${label}</span></label>`).join('')}</div></div>
+  </section>`;
+  const water = `<section class="detail-section" data-detail="water" data-title="Water" hidden>
+    <div class="detail-block"><h3>WATER CLASS <span data-detail-count="water"></span></h3>
+      <p class="control-explainer compact">No class selected means every class is shown.</p>
+      <button type="button" class="clear-filter" data-water-clear>Clear class filter</button>
+      <div class="item-grid">${waterClasses.map(value => `<label class="layer-item"><input type="checkbox" data-water-class value="${value}"><span>${humanize(value)}</span></label>`).join('')}</div></div>
+  </section>`;
+  const facilities = `<section class="detail-section" data-detail="facilities" data-title="Facilities & structures" hidden>
+    <div class="detail-block"><h3>INFRASTRUCTURE TYPE <span data-detail-count="facilities"></span></h3>
+      <p class="control-explainer compact">Pick specific things such as benches or ATMs. Choosing one switches its group on in the left panel. No type selected means every type in the chosen groups is shown.</p>
+      <div class="class-details-actions"><button type="button" class="clear-filter" data-facility-clear>Clear type filter</button></div>
+      <label class="option-row facility-view-toggle"><input type="checkbox" id="facility-view-only" checked><span>Only types in this map view</span></label>
+      <input id="facility-class-search" class="class-search" type="search" placeholder="Find a type, e.g. bench…" autocomplete="off" aria-label="Search infrastructure types">
+      <div id="facility-class-list" class="facility-class-list"></div></div>
+  </section>`;
+  return buildings + water + facilities + placeControlsMarkup();
+}
+
 function buildControls() {
+  const detailLink = (key, label) => `<button type="button" class="detail-link" data-open-detail="${key}" aria-controls="detail-sidebar"><span>${label}</span><span class="detail-link-count" data-detail-count="${key}"></span><span aria-hidden="true">→</span></button>`;
   const extras = {
-    buildings: `<div class="building-style"><label for="building-color">BUILDING COLOUR</label>
-        <select id="building-color" aria-label="Building colour"><option value="function">By function</option><option value="facade_color">Recorded facade colour</option><option value="facade_material">Facade material</option></select>
-        <p>Function swatches above are also filters. Recorded colours and materials appear where the tile has them.</p></div>
-      <div class="card-options">${optionMarkup('buildingParts', 'Show detailed parts in 2D', true)}${optionMarkup('roofDetails', 'Show shaped roofs in 3D', true)}</div>
-      <details class="class-details"><summary>Filter by specific building type <span>⌄</span></summary>
-        <div class="class-details-actions"><button type="button" data-class-all>All types</button><button type="button" data-class-none>None</button></div>
-        <input id="building-class-search" class="class-search" type="search" placeholder="Find a building type…" autocomplete="off" aria-label="Search building types">
-        <div class="item-grid">${buildingClasses.map(([value, label]) => `<label class="layer-item"><input type="checkbox" data-building-class value="${value}" checked><span>${label}</span></label>`).join('')}</div>
-      </details>`,
-    facilities: '',
-    water: `<div class="card-options">${optionMarkup('water', 'Show water', true)}${optionMarkup('waterLabels', 'Waterway names', true)}${optionMarkup('waterIntermittent', 'Intermittent waterways', true)}</div>
-      <details class="class-details"><summary>Filter by specific water class <span>⌄</span></summary>
-        <p class="control-explainer compact">No class selected means every class is shown.</p>
-        <button type="button" class="clear-filter" data-water-clear>Clear class filter</button>
-        <div class="item-grid">${waterClasses.map(value => `<label class="layer-item"><input type="checkbox" data-water-class value="${value}"><span>${humanize(value)}</span></label>`).join('')}</div>
-      </details>`,
+    buildings: `<div class="card-options">${optionMarkup('buildingParts', 'Show detailed parts in 2D', true)}${optionMarkup('roofDetails', 'Show shaped roofs in 3D', true)}</div>${detailLink('buildings', 'Colour & building types')}`,
+    facilities: detailLink('facilities', 'Filter by type (benches, ATMs…)'),
+    water: `<div class="card-options">${optionMarkup('water', 'Show water', true)}${optionMarkup('waterLabels', 'Waterway names', true)}${optionMarkup('waterIntermittent', 'Intermittent waterways', true)}</div>${detailLink('water', 'Filter by water class')}`,
   };
   const layerItems = (key, items) => `<div class="item-grid">${items.map(([value, label, color]) => `<label class="layer-item"><span class="swatch" style="background:${featureColor(color)}"></span><input type="checkbox" data-group="${key}" value="${value}" ${state.selected[key].has(value) ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>`;
   const html = Object.fromEntries(['buildings', 'water', 'facilities'].map(key => {
@@ -563,21 +611,16 @@ function buildControls() {
       <div class="transport-section"><div class="transport-heading"><strong>OTHER NETWORKS</strong></div><div class="card-options">${optionMarkup('ferries', 'Ferry routes', true)}${optionMarkup('connectors', 'Road connectors (zoom 15+)', true)}</div></div>
     </div>
   </section>`;
-  const appearance = `<section class="layer-card collapsed" data-card="appearance">
-    <button class="layer-card-head" type="button" data-collapse="appearance" aria-expanded="false">
-      <span class="layer-icon">◐</span><span class="layer-card-title">Map appearance<span class="layer-card-sub">Black, white, blue and everything between</span></span><span class="card-chevron">⌄</span>
-    </button>
-    <div class="layer-card-body"><p class="appearance-help">Choose a palette for terrain, streets, buildings, labels and points of interest.</p>
-      <div class="appearance-grid" role="radiogroup" aria-label="Map colour palette">
-        ${Object.entries(mapThemes).map(([id, theme]) => `<label class="appearance-option"><input type="radio" name="map-theme" value="${id}" data-map-theme ${state.mapTheme === id ? 'checked' : ''}><span class="appearance-preview" style="--preview-bg:${theme.preview[0]};--preview-land:${theme.preview[1]};--preview-accent:${theme.preview[2]}" aria-hidden="true"><i></i><b></b><em></em></span><span class="appearance-name">${theme.name}</span><small>${theme.note}</small></label>`).join('')}
-      </div>
-    </div>
-  </section>`;
-  document.getElementById('layer-controls').innerHTML = `${appearance}${html.buildings}${transportation}${html.water}${html.facilities}
+  const appearance = `<div class="appearance-tile-head"><span>MAP APPEARANCE</span><strong id="appearance-name">${mapThemes[state.mapTheme].name}</strong></div>
+    <div class="appearance-row" role="radiogroup" aria-label="Map colour palette">
+      ${Object.entries(mapThemes).map(([id, theme]) => `<label class="appearance-chip" title="${theme.name} · ${theme.note}"><input type="radio" name="map-theme" value="${id}" data-map-theme data-theme-name="${theme.name}" aria-label="${theme.name}" ${state.mapTheme === id ? 'checked' : ''}><span class="appearance-preview" style="--preview-bg:${theme.preview[0]};--preview-land:${theme.preview[1]};--preview-accent:${theme.preview[2]}"><i></i><b></b><em></em></span></label>`).join('')}
+    </div>`;
+  document.getElementById('appearance-tile').innerHTML = appearance;
+  document.getElementById('layer-controls').innerHTML = `${html.buildings}${transportation}${html.water}${html.facilities}
     <section class="layer-card places-entry" data-card="places">
       <button class="layer-card-head" type="button" data-open-places aria-controls="places-panel" aria-expanded="false">
         <span class="layer-icon">◉</span><span class="layer-card-title">Places discovery<span class="layer-card-sub">Find places and browse categories</span></span>
-        <span class="card-count" id="place-category-count">2,302</span><span class="card-chevron">→</span>
+        <span class="card-count" id="place-category-count">2,302</span><span class="card-chevron" aria-hidden="true">→</span>
       </button>
     </section>
     <section class="layer-card collapsed" data-card="context">
@@ -588,17 +631,77 @@ function buildControls() {
         ${optionMarkup('landCover', 'Land cover')}${optionMarkup('landUse', 'Land use')}${optionMarkup('landPoints', 'Land details')}${optionMarkup('bathymetry', 'Bathymetry')}${optionMarkup('divisionAreas', 'Division areas')}${optionMarkup('divisionBoundaries', 'Boundaries')}${optionMarkup('divisionLabels', 'Map labels')}${optionMarkup('addresses', 'Addresses')}
       </div></div>
     </section>`;
-  document.getElementById('places-panel-host').innerHTML = placeControlsMarkup();
+  document.getElementById('detail-body').innerHTML = detailSectionsMarkup();
+  renderFacilityClasses();
   updateCounts();
 }
 
+function updateDetailCounts() {
+  const text = {
+    buildings: state.selectedBuildingClasses.size === buildingClasses.length ? 'All types' : `${state.selectedBuildingClasses.size}/${buildingClasses.length}`,
+    water: state.waterClasses.size ? `${state.waterClasses.size} selected` : 'All classes',
+    facilities: state.facilityClasses.size ? `${state.facilityClasses.size} selected` : 'All types',
+  };
+  document.querySelectorAll('[data-detail-count]').forEach(node => { node.textContent = text[node.dataset.detailCount] ?? ''; });
+}
+
 function updateCounts() {
+  updateDetailCounts();
   for (const key of Object.keys(groups)) {
     const count = document.querySelector(`[data-count="${key}"]`);
     if (count) count.textContent = `${state.selected[key].size}/${groups[key].items.length}`;
   }
   const transportationCount = document.querySelector('[data-count="transportation"]');
   if (transportationCount) transportationCount.textContent = `${state.selected.roads.size + state.selected.rail.size}/${groups.roads.items.length + groups.rail.items.length}`;
+}
+
+function facilityClassEntries() {
+  const entries = new Map(facilityClassList.map(value => [value, { value, subtype: facilityClassSubtype.get(value), count: 0 }]));
+  for (const [value, seen] of state.observedFacilities) entries.set(value, { value, subtype: seen.subtype || entries.get(value)?.subtype || 'unknown', count: seen.count });
+  for (const value of state.facilityClasses) if (!entries.has(value)) entries.set(value, { value, subtype: 'unknown', count: 0 });
+  return [...entries.values()];
+}
+
+function renderFacilityClasses() {
+  const host = document.getElementById('facility-class-list');
+  if (!host) return;
+  const query = (document.getElementById('facility-class-search')?.value || '').trim().toLowerCase().replaceAll(' ', '_');
+  const bySubtype = new Map();
+  for (const entry of facilityClassEntries()) {
+    if (query && !entry.value.includes(query) && !entry.subtype.includes(query)) continue;
+    if (state.facilityViewOnly && state.observedFacilities.size && !entry.count && !state.facilityClasses.has(entry.value)) continue;
+    if (!bySubtype.has(entry.subtype)) bySubtype.set(entry.subtype, []);
+    bySubtype.get(entry.subtype).push(entry);
+  }
+  const order = groups.facilities.items.map(item => item[0]);
+  const sections = [...bySubtype].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99));
+  host.innerHTML = sections.length ? sections.map(([subtype, entries]) => {
+    const item = groups.facilities.items.find(row => row[0] === subtype);
+    const color = featureColor(item?.[2] || '#a5b6af');
+    return `<fieldset class="facility-group"><legend><span class="swatch" style="background:${color}"></span>${escapeHtml(item?.[1] || 'Other infrastructure')}</legend>
+      <div class="item-grid">${entries.sort((a, b) => a.value.localeCompare(b.value)).map(entry => `<label class="layer-item"><input type="checkbox" data-facility-class data-subtype="${escapeHtml(entry.subtype)}" value="${escapeHtml(entry.value)}" ${state.facilityClasses.has(entry.value) ? 'checked' : ''}><span>${escapeHtml(humanize(entry.value))}${entry.count ? `<small>${entry.count}</small>` : ''}</span></label>`).join('')}</div></fieldset>`;
+  }).join('') : `<p class="directory-empty">${state.facilityViewOnly && state.observedFacilities.size ? 'No matching types in this view. Zoom in, pan, or untick “Only types in this map view”.' : 'No infrastructure types match.'}</p>`;
+}
+
+// Reads what the loaded tiles really contain, so groups and in-view counts follow the data.
+function observeFacilities() {
+  if (!map || !styleLoaded) return;
+  const seen = new Map(), ids = new Set();
+  for (const feature of map.querySourceFeatures('base', { sourceLayer: 'infrastructure' })) {
+    const { id, class: value, subtype } = feature.properties || {};
+    if (!value || (id && ids.has(id))) continue;
+    if (id) ids.add(id);
+    const entry = seen.get(value) || { subtype, count: 0 };
+    entry.count++;
+    seen.set(value, entry);
+  }
+  const changed = seen.size !== state.observedFacilities.size || [...seen].some(([value, entry]) => {
+    const before = state.observedFacilities.get(value);
+    return !before || before.count !== entry.count || before.subtype !== entry.subtype;
+  });
+  if (!changed) return;
+  state.observedFacilities = seen;
+  renderFacilityClasses();
 }
 
 function parseCsv(text) {
@@ -940,24 +1043,44 @@ function bindMapSearch() {
 
 function bindControls() {
   bindMapSearch();
-  const controls = document.getElementById('sidebar');
-  const placesPanel = document.getElementById('places-panel');
+  // Both sidebars and the map share one delegated listener set.
+  const controls = document.querySelector('.app-shell');
+  const shell = controls;
+  const detail = document.getElementById('detail-sidebar');
+  const detailTitle = document.getElementById('detail-title');
   const placesEntry = controls.querySelector('[data-open-places]');
-  const baseSections = [controls.querySelector('.sidebar-intro'), controls.querySelector('.sidebar-scroll'), controls.querySelector('.sidebar-footer')];
-  const setPlacesOpen = open => {
-    placesPanel.hidden = !open;
-    placesEntry.setAttribute('aria-expanded', String(open));
-    baseSections.forEach(section => { section.inert = open; });
-    (open ? placesPanel.querySelector('[data-close-places]') : placesEntry).focus();
-    if (open) void loadTaxonomy();
+  const isMobile = () => window.matchMedia('(max-width:760px)').matches;
+  let activeDetail = '';
+  const setDetail = (key, { focus = true } = {}) => {
+    activeDetail = key;
+    shell.classList.toggle('detail-open', Boolean(key));
+    detail.inert = !key;
+    detail.querySelectorAll('[data-detail]').forEach(section => {
+      const show = section.dataset.detail === key;
+      section.hidden = !show;
+      if (show) detailTitle.textContent = section.dataset.title;
+    });
+    placesEntry.setAttribute('aria-expanded', String(key === 'places'));
+    controls.querySelectorAll('[data-open-detail]').forEach(button => button.setAttribute('aria-expanded', String(button.dataset.openDetail === key)));
+    if (key === 'places') void loadTaxonomy();
+    if (key === 'facilities') { observeFacilities(); }
+    if (key && focus) document.getElementById('close-detail').focus();
+    setTimeout(() => map?.resize(), 260);
   };
-  controls.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !placesPanel.hidden && placesPanel.contains(event.target)) setPlacesOpen(false);
-  });
+  const closeDetailPanel = () => {
+    const was = activeDetail;
+    setDetail('');
+    if (was) (was === 'places' ? placesEntry : controls.querySelector(`[data-open-detail="${was}"]`))?.focus();
+  };
+  setDetail('', { focus: false });
+  document.getElementById('close-detail').addEventListener('click', closeDetailPanel);
+  detail.addEventListener('keydown', event => { if (event.key === 'Escape') closeDetailPanel(); });
+  document.addEventListener('ctos:idle', () => { if (activeDetail === 'facilities') observeFacilities(); });
   controls.addEventListener('change', event => {
     const input = event.target;
     if (input.dataset.mapTheme !== undefined) {
       state.mapTheme = input.value;
+      document.getElementById('appearance-name').textContent = input.dataset.themeName;
       try { localStorage.setItem(MAP_THEME_KEY, state.mapTheme); } catch { /* private browsing */ }
       applyMapTheme();
       controls.querySelectorAll('.layer-item .swatch').forEach(swatch => {
@@ -974,6 +1097,18 @@ function bindControls() {
     if (input.dataset.placeCategory !== undefined) {
       input.checked ? state.placeCategories.add(input.dataset.placeCategory) : state.placeCategories.delete(input.dataset.placeCategory);
       renderTaxonomy(); showPlacesForFilter(); return;
+    }
+    if (input.id === 'facility-view-only') return;
+    if (input.dataset.facilityClass !== undefined) {
+      if (input.checked) {
+        state.facilityClasses.add(input.value);
+        const subtype = input.dataset.subtype;
+        if (subtype && !state.selected.facilities.has(subtype)) {
+          state.selected.facilities.add(subtype);
+          controls.querySelectorAll('input[data-group="facilities"]').forEach(box => { if (box.value === subtype) box.checked = true; });
+        }
+      } else state.facilityClasses.delete(input.value);
+      applyState(); return;
     }
     if (input.dataset.waterClass !== undefined) {
       input.checked ? state.waterClasses.add(input.value) : state.waterClasses.delete(input.value);
@@ -994,9 +1129,13 @@ function bindControls() {
     applyState();
   });
   controls.addEventListener('click', event => {
-    if (event.target.closest('[data-open-places]')) { setPlacesOpen(true); return; }
-    if (event.target.closest('[data-close-places]')) { setPlacesOpen(false); return; }
-    if (event.target.closest('[data-collapse-sidebar]')) { document.getElementById('close-sidebar').click(); return; }
+    if (event.target.closest('[data-open-places]')) { activeDetail === 'places' ? closeDetailPanel() : setDetail('places'); return; }
+    const openDetail = event.target.closest('[data-open-detail]');
+    if (openDetail) { setDetail(openDetail.dataset.openDetail); return; }
+    if (event.target.closest('[data-facility-clear]')) {
+      state.facilityClasses.clear();
+      renderFacilityClasses(); applyState(); return;
+    }
     const group = event.target.closest('[data-place-group]');
     if (group) {
       state.placeGroup = state.placeGroup === group.dataset.placeGroup ? '' : group.dataset.placeGroup;
@@ -1039,6 +1178,9 @@ function bindControls() {
         other.classList.add('collapsed');
         other.querySelector('[data-collapse]').setAttribute('aria-expanded', 'false');
       });
+      const key = card.dataset.card;
+      if (!collapsed && !isMobile() && detail.querySelector(`[data-detail="${key}"]`)) setDetail(key, { focus: false });
+      else if (activeDetail && activeDetail !== 'places') setDetail('', { focus: false });
       return;
     }
     const action = event.target.closest('[data-all],[data-none]');
@@ -1072,17 +1214,17 @@ function bindControls() {
     document.getElementById('place-confidence-value').textContent = state.placeConfidence ? `≥ ${state.placeConfidence.toFixed(1)}` : 'Any';
     state.placeConfidence ? showPlacesForFilter() : schedulePlaceUpdate();
   });
+  document.getElementById('facility-class-search').addEventListener('input', renderFacilityClasses);
+  document.getElementById('facility-view-only').addEventListener('change', event => { state.facilityViewOnly = event.target.checked; renderFacilityClasses(); });
   document.getElementById('building-class-search').addEventListener('input', event => {
     const query = event.target.value.trim().toLowerCase();
     controls.querySelectorAll('[data-building-class]').forEach(input => {
       input.closest('.layer-item').hidden = !input.value.replaceAll('_', ' ').includes(query);
     });
   });
-  const shell = document.querySelector('.app-shell');
   const sidebar = document.getElementById('sidebar');
   const openSidebar = document.getElementById('open-sidebar');
   const closeSidebar = document.getElementById('close-sidebar');
-  const isMobile = () => window.matchMedia('(max-width:760px)').matches;
   const sidebarOpen = () => isMobile() ? sidebar.classList.contains('open') : !shell.classList.contains('sidebar-collapsed');
   const syncSidebar = () => {
     sidebar.inert = !sidebarOpen();
@@ -2375,6 +2517,7 @@ async function main() {
   });
   map.on('movestart', cancelPrefetch);
   map.on('idle', schedulePrefetch);
+  map.on('idle', () => document.dispatchEvent(new Event('ctos:idle')));
   const updateCoordinates = () => {
     const { lat, lng } = map.getCenter();
     document.getElementById('view-latitude').textContent = `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? 'N' : 'S'}`;
