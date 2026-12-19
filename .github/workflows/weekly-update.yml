@@ -25,6 +25,7 @@ jobs:
           node-version: 22
       - name: Refresh from Overture
         id: update
+        timeout-minutes: 5
         run: |
           node scripts/update.mjs | tee "$RUNNER_TEMP/changes.txt"
           if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
@@ -40,9 +41,11 @@ jobs:
           if [ -n "$extra" ]; then echo "app.js changed beyond FALLBACK_RELEASE:"; echo "$extra"; exit 1; fi
       - name: Gate 2 - unit and security tests
         if: steps.update.outputs.changed == 'true'
+        timeout-minutes: 5
         run: node --test tests/*.test.cjs
       - name: Gate 3 - browser smoke test
         if: steps.update.outputs.changed == 'true'
+        timeout-minutes: 5
         run: node scripts/smoke.mjs
       - name: Commit and push to master
         if: steps.update.outputs.changed == 'true'

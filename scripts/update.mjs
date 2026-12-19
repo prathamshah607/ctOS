@@ -40,6 +40,7 @@ const newer = (a, b) => { const [x, y] = [semver(a), semver(b)]; for (let i = 0;
   if (!RELEASE_RE.test(latest)) throw new Error(`Unexpected release string: ${latest}`);
   // Only adopt a release whose tiles are actually published.
   const probe = await fetch(`https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/${latest}/base.pmtiles`, { headers: { Range: 'bytes=0-0' } });
+  await probe.body?.cancel(); // release the connection; an unread body can keep the process alive
   if (!probe.ok) throw new Error(`Release ${latest} has no tiles yet (HTTP ${probe.status}); skipping.`);
   const app = read('app.js');
   const next = app.replace(/(const FALLBACK_RELEASE = ')[^']*(')/, `$1${latest}$2`);
@@ -166,4 +167,5 @@ if (!check) {
 
 if (changes.length) console.log(changes.map(c => `- ${c}`).join('\n'));
 else console.log('Everything is up to date.');
-if (check && changes.length) process.exit(1);
+// Exit explicitly so a lingering keep-alive socket can never hang CI.
+process.exit(check && changes.length ? 1 : 0);

@@ -70,3 +70,4 @@ if (problems.length) {
   process.exit(1);
 }
 console.log('Smoke test passed.');
+process.exit(0);
