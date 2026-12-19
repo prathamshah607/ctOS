@@ -2401,9 +2401,20 @@ async function releasePublished(release) {
   } catch { return true; } // offline or slow: keep the candidate and let the tile cache serve it
 }
 
+const RELEASE_CHECKED_KEY = 'ctos-release-checked';
+const RELEASE_RECHECK_MS = 6 * 60 * 60 * 1000;
+
 async function resolveRelease() {
   const candidate = cachedRelease();
-  if (await releasePublished(candidate)) return candidate;
+  // A release verified in the last few hours is trusted without a network round trip, so the map starts straight away.
+  try {
+    const [checkedRelease, checkedAt] = (localStorage.getItem(RELEASE_CHECKED_KEY) || '').split('|');
+    if (checkedRelease === candidate && Date.now() - Number(checkedAt) < RELEASE_RECHECK_MS) return candidate;
+  } catch { /* storage unavailable: fall through to the check */ }
+  if (await releasePublished(candidate)) {
+    try { localStorage.setItem(RELEASE_CHECKED_KEY, `${candidate}|${Date.now()}`); } catch { /* private browsing */ }
+    return candidate;
+  }
   try { return await fetchLatestRelease(4000); }
   catch (error) { console.warn('Release unavailable and no replacement found:', error); return candidate; }
 }
@@ -2586,10 +2597,12 @@ function registerPmtilesArchives(protocol, release) {
 }
 
 async function main() {
+  // Both startup lookups run at once, so they cost one round trip instead of two.
+  const releasePromise = resolveRelease();
   await loadOvertureSchema();
   buildControls(); bindControls(); renderTaxonomy();
   if (!globalThis.pmtiles?.Protocol) { setStatus('PMTiles library could not load. Check your connection.'); return; }
-  const release = await resolveRelease();
+  const release = await releasePromise;
   activeRelease = release;
   const releaseDate = document.getElementById('release-date');
   const releaseDay = release.slice(0, 10);
