@@ -2300,16 +2300,35 @@ function cachedRelease() {
   return FALLBACK_RELEASE;
 }
 
+async function fetchLatestRelease(timeout = 5500) {
+  const response = await fetch('https://stac.overturemaps.org/catalog.json', { credentials: 'omit', signal: AbortSignal.timeout(timeout) });
+  if (!response.ok) throw new Error('STAC unavailable');
+  const catalog = await response.json();
+  if (!/^\d{4}-\d{2}-\d{2}\.\d+$/.test(catalog?.latest || '')) throw new Error('Unexpected STAC release');
+  try { localStorage.setItem(RELEASE_CACHE_KEY, catalog.latest); }
+  catch (error) { console.warn('Release cache unavailable:', error); }
+  return catalog.latest;
+}
+
 async function refreshRelease() {
+  try { await fetchLatestRelease(); }
+  catch (error) { console.warn('Could not check the latest Overture release:', error); }
+}
+
+// Overture retires old releases. If the remembered or bundled release is gone, switch to the current one
+// instead of showing a blank map.
+async function releasePublished(release) {
   try {
-    const response = await fetch('https://stac.overturemaps.org/catalog.json', { signal: AbortSignal.timeout(5500) });
-    if (!response.ok) throw new Error('STAC unavailable');
-    const catalog = await response.json();
-    if (/^\d{4}-\d{2}-\d{2}\.\d+$/.test(catalog.latest)) {
-      try { localStorage.setItem(RELEASE_CACHE_KEY, catalog.latest); }
-      catch (error) { console.warn('Release cache unavailable:', error); }
-    }
-  } catch (error) { console.warn('Could not check the latest Overture release:', error); }
+    const response = await fetch(`${TILE_ROOT}/${release}/base.pmtiles`, { credentials: 'omit', headers: { Range: 'bytes=0-0' }, signal: AbortSignal.timeout(4000) });
+    return response.ok;
+  } catch { return true; } // offline or slow: keep the candidate and let the tile cache serve it
+}
+
+async function resolveRelease() {
+  const candidate = cachedRelease();
+  if (await releasePublished(candidate)) return candidate;
+  try { return await fetchLatestRelease(4000); }
+  catch (error) { console.warn('Release unavailable and no replacement found:', error); return candidate; }
 }
 
 function setStatus(text, visible = true) {
@@ -2492,7 +2511,7 @@ function registerPmtilesArchives(protocol, release) {
 async function main() {
   buildControls(); bindControls(); renderTaxonomy();
   if (!globalThis.pmtiles?.Protocol) { setStatus('PMTiles library could not load. Check your connection.'); return; }
-  const release = cachedRelease();
+  const release = await resolveRelease();
   activeRelease = release;
   const releaseDate = document.getElementById('release-date');
   const releaseDay = release.slice(0, 10);

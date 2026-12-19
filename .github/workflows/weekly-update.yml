@@ -1,0 +1,39 @@
+name: Weekly refresh
+# Refreshes the Overture release, vendored libraries and their SRI hashes, then opens a PR
+# (never pushes to master) so CI and a human check the result before it ships.
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency: weekly-update
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: update
+        run: |
+          node scripts/update.mjs | tee "$RUNNER_TEMP/changes.txt"
+          if git diff --quiet; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.update.outputs.changed == 'true'
+        run: node --test tests/*.test.cjs
+      - if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch="auto/weekly-update-$(date +%Y%m%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add -A
+          git commit -m "Weekly refresh of release and vendored libraries"
+          git push --force origin "$branch"
+          { echo "Automated weekly refresh. Tests passed. Libraries stay within their current major version."; echo; cat "$RUNNER_TEMP/changes.txt"; } > "$RUNNER_TEMP/body.md"
+          gh pr create --base master --head "$branch" --title "Weekly refresh $(date +%F)" --body-file "$RUNNER_TEMP/body.md" || gh pr edit "$branch" --body-file "$RUNNER_TEMP/body.md"

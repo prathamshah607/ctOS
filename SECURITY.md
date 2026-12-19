@@ -11,5 +11,14 @@ ctOS is a static site with no server, accounts, cookies or API keys. Hardening i
 - `_headers` adds HSTS, `nosniff`, clickjacking protection (`frame-ancestors`, `X-Frame-Options`), COOP/CORP, a restrictive Permissions-Policy and a strict Referrer-Policy. The framing headers cannot be set from a meta tag, so the host must serve `_headers` (or equivalent).
 - All data-derived text is escaped before it reaches `innerHTML`; external links are restricted to http(s) and use `rel="noopener noreferrer"`.
 
-When updating a vendored library, replace the file and regenerate its `integrity` hash in `index.html`:
-`openssl dgst -sha384 -binary vendor/FILE | openssl base64 -A`
+## Staying current
+
+Nothing that drifts is edited by hand:
+
+- \`scripts/update.mjs\` fetches the latest Overture release (only if its tiles exist), the newest stable version of each vendored library within its current major version (verified against the npm registry's sha512 digest), and rewrites the Subresource Integrity hashes. \`--check\` reports without changing anything.
+- \`.github/workflows/weekly-update.yml\` runs it every Monday, runs the tests, and opens a pull request. It never pushes to \`master\`. Enable *Settings → Actions → General → Allow GitHub Actions to create and approve pull requests* for this to work.
+- \`.github/workflows/ci.yml\` tests every push and pull request. \`tests/security.test.cjs\` fails if an SRI hash is stale, a third-party script appears, or the CSP in \`index.html\` and \`_headers\` diverge.
+- Dependabot keeps the GitHub Actions themselves up to date.
+- At runtime the app checks that its remembered Overture release still exists and switches to the current one if Overture has retired it, so a stale cache or build never produces a blank map.
+
+Major-version library upgrades are deliberately manual: edit \`vendor/versions.json\`, run the script, and test.
