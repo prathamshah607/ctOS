@@ -22,7 +22,7 @@ if (!bin) { console.error('No Chrome found'); process.exit(2); }
 const port = 9300 + Math.floor(Math.random() * 500);
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ctos-smoke-'));
 const chrome = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-gpu', '--enable-unsafe-swiftshader', '--no-first-run', '--disable-background-networking', '--disable-sync', `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, 'about:blank'], { stdio: 'ignore' });
-const cleanup = () => { chrome.kill('SIGKILL'); server.close(); fs.rmSync(profile, { recursive: true, force: true }); };
+const cleanup = () => { chrome.kill('SIGKILL'); server.close(); try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp dir; the OS cleans it */ } };
 const watchdog = setTimeout(() => { console.error('Smoke test timed out'); cleanup(); process.exit(1); }, 60000);
 
 let target;
