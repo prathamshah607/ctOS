@@ -45,10 +45,12 @@ test('overture-schema.json drives the filter vocabulary, adding and removing val
   assert.match(groups.roads.items[1][2], /^#[0-9a-f]{6}$/);
   assert.equal(groups.roads.items[0][2], JSON.parse(before)[0][2], 'existing colours are kept');
   same(evaluate('waterClasses'), ['lake', 'new_water']);
-  same(evaluate('buildingClasses').map(item => item[0]), ['church', 'new_building', 'other']);
+  same(evaluate('buildingClasses'), ['church', 'new_building']);
   same(evaluate('placeGroups').map(item => item[0]), ['food_and_drink', 'new_group', 'uncategorized']);
   same(evaluate('facilityClassList'), ['bench', 'new_thing']);
-  assert.equal(evaluate('facilityClassSubtype').get('new_thing'), 'unknown');
+  // class selections reset to "everything, plus other" when the vocabulary changes
+  assert.equal(evaluate('classesAllSelected')('facilities'), true);
+  assert.equal(evaluate('state').classSel.facilities.size, 3);
   assert.equal(evaluate('state').selected.roads.size, 3);
   assert.equal(evaluate('taxonomyCount'), 3000);
   // hostile or malformed values never reach the page
@@ -362,4 +364,21 @@ test('curved and sloped roofs follow concave footprints instead of becoming boxe
     assert.ok(Math.max(...zs) <= 6 + 1e-6 && Math.max(...zs) > 5, `${shape} peaks at roof_height`);
     assert.ok(Math.min(...zs) >= -1e-9);
   }
+});
+
+test('class filters are inclusion sets shared by buildings, water and infrastructure', () => {
+  const same = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+  evaluate('applyOvertureSchema')({ buildingClass: ['church', 'school'], waterClass: ['lake', 'river'], infrastructureClass: ['bench', 'atm'] });
+  const expr = ['get', 'class'];
+  for (const kind of ['buildings', 'water', 'facilities']) assert.equal(evaluate('classFilter')(kind, expr), null, `${kind}: all selected means no class filter`);
+  const sel = evaluate('state').classSel;
+  sel.buildings.delete('school'); sel.buildings.delete('other');
+  same(evaluate('classFilter')('buildings', expr), ['in', expr, ['literal', ['church']]]);
+  sel.buildings.add('other');
+  same(evaluate('classFilter')('buildings', expr), ['any', ['in', expr, ['literal', ['church']]], ['!', ['in', expr, ['literal', ['church', 'school']]]]]);
+  assert.equal(evaluate('classSelected')('buildings', 'school'), false);
+  assert.equal(evaluate('classSelected')('buildings', 'never_seen'), true, 'unknown values follow "other"');
+  sel.water.clear();
+  same(evaluate('classFilter')('water', expr), ['in', expr, ['literal', []]]); // None shows nothing
+  evaluate('applyOvertureSchema')(JSON.parse(fs.readFileSync(path.join(root, 'overture-schema.json'), 'utf8')));
 });

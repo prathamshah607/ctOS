@@ -51,7 +51,7 @@ await send('Network.enable'); await send('Runtime.enable'); await send('Log.enab
 await send('Page.navigate', { url });
 await new Promise(resolve => setTimeout(resolve, 12000));
 const probe = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => ({
-  controls: ['[data-water-class]', '[data-building-class]', '[data-map-theme]'].filter(s => !document.querySelector(s)),
+  controls: ['[data-class-item="water"]', '[data-class-item="buildings"]', '[data-map-theme]'].filter(s => !document.querySelector(s)),
   canvas: !!document.querySelector('.maplibregl-canvas'),
   status: document.getElementById('map-status')?.textContent || '',
 }))()` });
