@@ -411,7 +411,7 @@ const state = {
   topoTab: 'cover',
   roadColor: 'class',
   buildingMinHeight: 0,
-  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: true, roadLabels: true, divisionOutlines: true, bathymetry: true, landPoints: true, divisionAreas: true, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: true, connectors: true, ferries: true, buildingParts: true, roofDetails: true },
+  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: true, roadLabels: true, divisionOutlines: true, bathymetry: true, landPoints: true, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: true, connectors: true, ferries: true, buildingParts: true, roofDetails: true },
   placeCategories: new Set(),
   placeGroup: '',
   placeQuery: '',
@@ -420,6 +420,8 @@ const state = {
   placeConfidence: 0,
   buildingColor: 'function',
   threeD: false,
+  // The switch beside each sidebar card. Off hides every map layer of that card and leaves its filters as they were.
+  cards: { buildings: true, landuse: true, regions: true, transportation: true, facilities: true, places: true, context: true },
 };
 
 let map;
@@ -812,6 +814,54 @@ function applyMapTheme() {
   if (shapedRoofLayer) scheduleRoofUpdate();
 }
 
+// Which sidebar card owns each map layer. 'background' and 'land' are the base map and always drawn.
+const cardLayers = {
+  buildings: ['building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick'],
+  landuse: ['land-use', 'land-use-points', 'land-use-lines'],
+  regions: ['division-areas', 'division-focus', 'division-boundaries', 'division-outlines', 'division-labels'],
+  transportation: ['road-casing', 'roads', 'road-labels', 'ferries', 'rail-casing', 'rail', 'connectors'],
+  facilities: ['facility-areas', 'facility-lines', 'facility-points'],
+  places: ['places-fetch', 'places', 'place-labels'],
+  context: ['land-cover', 'bathymetry', 'water-fill', 'water-lines', 'water-points', 'water-body-labels', 'waterway-labels', 'land-points', 'land-lines', 'land-detail-labels', 'addresses'],
+};
+
+// Whether each map layer should be drawn. A layer is hidden when its card is switched off, its option is off, or its
+// filters select nothing. Hidden matters for speed: MapLibre downloads no tiles for a source whose layers are all
+// hidden, and the prefetcher skips them too, so switched-off data is not loaded at all.
+function layerVisibility() {
+  const o = state.options, on = card => state.cards[card], some = set => set.size > 0;
+  const buildings = on('buildings') && some(state.selected.buildings) && some(state.classSel.buildings);
+  const roads = on('transportation') && some(state.selected.roads);
+  const rail = on('transportation') && some(state.selected.rail);
+  const facilities = on('facilities') && some(state.selected.facilities) && some(state.classSel.facilities);
+  const water = on('context') && o.water && some(state.selected.water) && some(state.classSel.water);
+  const landUse = on('landuse') && o.landUse && some(state.landUse) && some(state.classSel.landuse);
+  const regions = on('regions') && some(state.divisionLevels);
+  const places = on('places') && o.places;
+  const landDetails = on('context') && o.landPoints;
+  const flat = buildings && !state.threeD, solid = buildings && state.threeD;
+  return {
+    'building-footprints': flat, 'building-part-footprints': flat && o.buildingParts,
+    'building-extrusions': solid, 'building-part-extrusions': solid, 'building-shaped-walls': solid,
+    'building-part-shaped-walls': solid, 'building-shaped-pick': solid, 'building-part-shaped-pick': solid,
+    'land-use': landUse, 'land-use-points': landUse, 'land-use-lines': landUse,
+    'division-areas': regions && o.divisionAreas, 'division-outlines': regions && o.divisionOutlines,
+    'division-boundaries': regions && o.divisionBoundaries, 'division-labels': regions && o.divisionLabels,
+    'division-focus': on('regions') && Boolean(state.regionFocus),
+    'road-casing': roads, roads, 'road-labels': roads && o.roadLabels,
+    'rail-casing': rail, rail, ferries: on('transportation') && o.ferries, connectors: on('transportation') && o.connectors,
+    'facility-areas': facilities, 'facility-lines': facilities, 'facility-points': facilities,
+    'places-fetch': places, places, 'place-labels': places && o.placeLabels,
+    'land-cover': on('context') && o.landCover && some(state.landCover), bathymetry: on('context') && o.bathymetry,
+    'water-fill': water, 'water-lines': water, 'water-points': water,
+    'water-body-labels': water && o.waterLabels, 'waterway-labels': water && o.waterLabels,
+    'land-points': landDetails, 'land-lines': landDetails, 'land-detail-labels': landDetails,
+    addresses: on('context') && o.addresses,
+  };
+}
+// Shaped roofs read extra full-detail building tiles, so they run only when they will be drawn.
+const roofsWanted = () => state.threeD && state.options.roofDetails && layerVisibility()['building-extrusions'];
+
 function setVisibility(ids, visible) {
   for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
 }
@@ -853,31 +903,31 @@ function applyState() {
   map.setFilter('division-boundaries', divisionLayerFilter());
   map.setFilter('division-labels', divisionLayerFilter());
   updateFocusSource();
-  setVisibility(['land-cover'], state.options.landCover);
   for (const [id, geometry] of [['land-use', 'Polygon'], ['land-use-points', 'Point'], ['land-use-lines', 'LineString']]) map.setFilter(id, landUseLayerFilter(geometry));
   map.setPaintProperty('land-use', 'fill-opacity', landUseOpacity());
-  setVisibility(['land-use', 'land-use-points', 'land-use-lines'], state.options.landUse);
-  setVisibility(['bathymetry'], state.options.bathymetry);
-  setVisibility(['land-points', 'land-lines', 'land-detail-labels'], state.options.landPoints);
-  setVisibility(['water-fill', 'water-lines', 'water-points'], state.options.water);
-  setVisibility(['water-body-labels', 'waterway-labels'], state.options.water && state.options.waterLabels);
-  setVisibility(['division-areas'], state.options.divisionAreas);
-  setVisibility(['division-outlines'], state.options.divisionOutlines);
-  setVisibility(['division-boundaries'], state.options.divisionBoundaries);
-  setVisibility(['division-labels'], state.options.divisionLabels);
-  setVisibility(['road-labels'], state.options.roadLabels);
-  setVisibility(['places-fetch', 'places'], state.options.places);
-  setVisibility(['place-labels'], state.options.places && state.options.placeLabels);
-  setVisibility(['addresses'], state.options.addresses);
-  setVisibility(['connectors'], state.options.connectors);
-  setVisibility(['ferries'], state.options.ferries);
-  setVisibility(['building-footprints'], !state.threeD);
-  setVisibility(['building-part-footprints'], !state.threeD && state.options.buildingParts);
-  setVisibility(['building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick'], state.threeD);
-  if (shapedRoofLayer) shapedRoofLayer.enabled = state.threeD && state.options.roofDetails;
+  for (const [id, visible] of Object.entries(layerVisibility())) setVisibility([id], visible);
+  if (shapedRoofLayer) shapedRoofLayer.enabled = roofsWanted();
+  // A prefetch started for the old layer set may be warming data that is now hidden; the next idle restarts it.
+  cancelPrefetch();
   scheduleRoofUpdate();
   schedulePlaceUpdate();
   updateCounts();
+}
+
+// Switches cards on or off. Only visibility changes: every filter, option and tick inside a card is kept, so switching
+// a card back on shows exactly what it showed before.
+function setCards(keys, on) {
+  for (const key of keys) state.cards[key] = on;
+  syncCardSwitches();
+  applyState();
+  if (map && keys.includes('buildings')) scheduleRoofUpdate();
+}
+function syncCardSwitches() {
+  document.querySelectorAll?.('[data-card-toggle]').forEach(input => {
+    const on = state.cards[input.dataset.cardToggle];
+    input.checked = on;
+    input.closest('.layer-card')?.classList.toggle('layer-off', !on);
+  });
 }
 
 function optionMarkup(key, label, full = false) {
@@ -998,6 +1048,7 @@ function detailSectionsMarkup() {
 }
 
 function buildControls() {
+  const cardSwitch = (key, label) => `<label class="layer-switch" title="Show ${label} on the map"><input type="checkbox" data-card-toggle="${key}" ${state.cards[key] ? 'checked' : ''} aria-label="Show ${label} on the map"></label>`;
   const detailLink = (key, label) => `<button type="button" class="detail-link" data-open-detail="${key}" aria-controls="detail-sidebar"><span>${label}</span><span class="detail-link-count" data-detail-count="${key}"></span><span aria-hidden="true">→</span></button>`;
   const extras = {
     buildings: `<div class="card-options">${optionMarkup('buildingParts', 'Show detailed parts in 2D', true)}${optionMarkup('roofDetails', 'Show shaped roofs in 3D', true)}</div>${detailLink('buildings', 'Colour & building types')}`,
@@ -1008,11 +1059,11 @@ function buildControls() {
   const groundSection = (title, caption, body) => `<div class="ground-block"><div class="ground-head"><strong>${title}</strong><span>${caption}</span></div>${body}</div>`;
   const landUseCard = `
     <section class="layer-card collapsed" data-card="landuse">
+      <div class="layer-card-top">${cardSwitch('landuse', 'land use')}
       <button class="layer-card-head" type="button" data-collapse="landuse" aria-expanded="false">
-        <span class="layer-icon">▦</span>
         <span class="layer-card-title">Land use<span class="layer-card-sub" style="display:block">What the ground is used for</span></span>
         <span class="card-count" data-count="landuse"></span><span class="card-chevron">⌄</span>
-      </button>
+      </button></div>
       <div class="layer-card-body">
         <div class="card-options solo">${optionMarkup('landUse', 'Colour the ground by land use', true)}</div>
         <div class="card-summary"><span>Select uses to display</span><span class="mini-actions"><button type="button" data-landuse-all>All</button><button type="button" data-landuse-none>None</button></span></div>
@@ -1021,11 +1072,11 @@ function buildControls() {
     </section>`;
   const regionsCard = `
     <section class="layer-card collapsed" data-card="regions">
+      <div class="layer-card-top">${cardSwitch('regions', 'regions')}
       <button class="layer-card-head" type="button" data-collapse="regions" aria-expanded="false">
-        <span class="layer-icon">◍</span>
         <span class="layer-card-title">Regions<span class="layer-card-sub" style="display:block">Countries down to neighbourhoods</span></span>
         <span class="card-count" data-count="regions"></span><span class="card-chevron">⌄</span>
-      </button>
+      </button></div>
       <div class="layer-card-body">
         <div class="card-summary"><span>Levels the map outlines, shades and names</span><span class="mini-actions"><button type="button" data-division-all>All</button><button type="button" data-division-none>None</button></span></div>
         <div class="item-grid" id="division-levels"></div>
@@ -1035,11 +1086,11 @@ function buildControls() {
     const group = groups[key];
     return [key, `
     <section class="layer-card collapsed" data-card="${key}">
+      <div class="layer-card-top">${cardSwitch(key, group.title.toLowerCase())}
       <button class="layer-card-head" type="button" data-collapse="${key}" aria-expanded="false">
-        <span class="layer-icon">${group.icon}</span>
         <span class="layer-card-title">${group.title}<span class="layer-card-sub" style="display:block">${group.subtitle}</span></span>
         <span class="card-count" data-count="${key}"></span><span class="card-chevron">⌄</span>
-      </button>
+      </button></div>
       <div class="layer-card-body">
         <div class="card-summary"><span>Select classes to display</span><span class="mini-actions"><button type="button" data-all="${key}">All</button><button type="button" data-none="${key}">None</button></span></div>
         ${layerItems(key, group.items)}
@@ -1050,10 +1101,11 @@ function buildControls() {
   const railways = groups.rail.items.filter(([value]) => railwayClasses.includes(value));
   const transit = groups.rail.items.filter(([value]) => !railwayClasses.includes(value));
   const transportation = `<section class="layer-card collapsed" data-card="transportation">
+    <div class="layer-card-top">${cardSwitch('transportation', 'transportation')}
     <button class="layer-card-head" type="button" data-collapse="transportation" aria-expanded="false">
-      <span class="layer-icon">≋</span><span class="layer-card-title">Transportation<span class="layer-card-sub">Roads, railway, transit and ferry</span></span>
+      <span class="layer-card-title">Transportation<span class="layer-card-sub">Roads, railway, transit and ferry</span></span>
       <span class="card-count" data-count="transportation"></span><span class="card-chevron">⌄</span>
-    </button>
+    </button></div>
     <div class="layer-card-body">
       <div class="transport-section"><div class="transport-heading"><strong>ROADWAYS</strong><span class="mini-actions"><button type="button" data-all="roads">All</button><button type="button" data-none="roads">None</button></span></div>${layerItems('roads', groups.roads.items)}</div>
       <div class="transport-section"><div class="transport-heading"><strong>RAILWAYS</strong><span class="mini-actions"><button type="button" data-subset-all="railway">All</button><button type="button" data-subset-none="railway">None</button></span></div>${layerItems('rail', railways)}</div>
@@ -1069,15 +1121,17 @@ function buildControls() {
   document.getElementById('appearance-tile').innerHTML = appearance;
   document.getElementById('layer-controls').innerHTML = `${html.buildings}${landUseCard}${regionsCard}${transportation}${html.facilities}
     <section class="layer-card places-entry" data-card="places">
+      <div class="layer-card-top">${cardSwitch('places', 'places')}
       <button class="layer-card-head" type="button" data-open-places aria-controls="places-panel" aria-expanded="false">
-        <span class="layer-icon">◉</span><span class="layer-card-title">Places discovery<span class="layer-card-sub">Find places and browse categories</span></span>
+        <span class="layer-card-title">Places discovery<span class="layer-card-sub">Find places and browse categories</span></span>
         <span class="card-count" id="place-category-count">${taxonomyCount.toLocaleString()}</span><span class="card-chevron" aria-hidden="true">→</span>
-      </button>
+      </button></div>
     </section>
     <section class="layer-card collapsed" data-card="context">
+      <div class="layer-card-top">${cardSwitch('context', 'topography')}
       <button class="layer-card-head" type="button" data-collapse="context" aria-expanded="false">
-        <span class="layer-icon">◧</span><span class="layer-card-title">Topography<span class="layer-card-sub" style="display:block">Land cover, water, bathymetry, land details & addresses</span></span><span class="card-count" data-count="water"></span><span class="card-chevron">⌄</span>
-      </button>
+        <span class="layer-card-title">Topography<span class="layer-card-sub" style="display:block">Land cover, water, bathymetry, land details & addresses</span></span><span class="card-count" data-count="water"></span><span class="card-chevron">⌄</span>
+      </button></div>
       <div class="layer-card-body">
         <div class="transport-section"><div class="transport-heading"><strong>LAND COVER</strong><span class="mini-actions"><button type="button" data-landcover-all>All</button><button type="button" data-landcover-none>None</button></span></div>
           <div class="card-options solo" style="margin-top:6px;padding-top:0;border-top:0">${optionMarkup('landCover', 'Colour the ground by land cover', true)}</div>
@@ -1092,6 +1146,7 @@ function buildControls() {
       </div>
     </section>`;
   document.getElementById('detail-body').innerHTML = detailSectionsMarkup();
+  syncCardSwitches();
   renderGround();
   for (const kind of Object.keys(classKinds)) renderClassList(kind);
   updateCounts();
@@ -1302,7 +1357,9 @@ function setTopoTab(tab) {
 // as you zoom in, so looking the region up in the loaded tiles each time made the scope flicker or go stale.
 function updateFocusSource() {
   // Outline the region straight from the vector tiles. Drawing the clipped pieces from querySourceFeatures put the tile seams on the map as straight lines.
-  if (map?.getLayer?.('division-focus')) map.setFilter('division-focus', ['==', ['get', 'division_id'], state.regionFocus?.id || '']);
+  if (!map?.getLayer?.('division-focus')) return;
+  map.setFilter('division-focus', ['==', ['get', 'division_id'], state.regionFocus?.id || '']);
+  setVisibility(['division-focus'], layerVisibility()['division-focus']);
 }
 // Keeps the best copy of the shape: a freshly loaded one replaces the saved one when it covers at least as much.
 function refreshRegionFocus() {
@@ -1803,6 +1860,7 @@ function bindControls() {
   document.addEventListener('ctos:idle', () => { validateRegionFocus(); if (classKinds[activeDetail]) observeClasses(activeDetail); if (activeDetail === 'context' && state.topoTab === 'water') observeClasses('water'); if (groundPanels.has(activeDetail)) observeGround(); if (activeDetail === 'transportation') observeRoads(); if (activeDetail === 'buildings') observeBuildings(); });
   controls.addEventListener('change', event => {
     const input = event.target;
+    if (input.dataset.cardToggle !== undefined) { setCards([input.dataset.cardToggle], input.checked); return; }
     if (input.dataset.mapTheme !== undefined) {
       state.mapTheme = input.value;
       document.getElementById('appearance-name').textContent = input.dataset.themeName;
@@ -1868,6 +1926,8 @@ function bindControls() {
     if (['landUse', 'landCover'].includes(input.dataset.option)) observeGround();
   });
   controls.addEventListener('click', event => {
+    const master = event.target.closest('[data-cards-on],[data-cards-off]');
+    if (master) { setCards(Object.keys(state.cards), master.dataset.cardsOn !== undefined); return; }
     if (event.target.closest('[data-open-places]')) { activeDetail === 'places' ? closeDetailPanel() : setDetail('places'); return; }
     const openDetail = event.target.closest('[data-open-detail]');
     if (openDetail) { setDetail(openDetail.dataset.openDetail); return; }
@@ -3152,7 +3212,7 @@ function scheduleRoofUpdate() {
 }
 
 function updateRoofs() {
-  if (!map || !shapedRoofLayer || !state.threeD) {
+  if (!map || !shapedRoofLayer || !roofsWanted()) {
     if (shapedRoofLayer?.vertexCount) shapedRoofLayer.rebuild([], new Map());
     return;
   }
@@ -3365,10 +3425,14 @@ function prefetchTileList(center, zoom, width, height, minZoom, maxZoom) {
   return tiles.sort((a, b) => a.d - b.d).slice(0, PREFETCH_MAX_TILES_PER_THEME);
 }
 
-function visibleThemes() {
+// Themes some layer will actually draw at this zoom: hidden layers and layers outside their zoom range (addresses
+// below 15, say) do not count, so the prefetcher never downloads data the map is not showing.
+function visibleThemes(style = map.getStyle(), zoom = map.getZoom()) {
   const themes = new Set();
-  for (const layer of map.getStyle().layers || []) {
-    if (layer.source && archives.has(layer.source) && layer.layout?.visibility !== 'none') themes.add(layer.source);
+  for (const layer of style.layers || []) {
+    if (!layer.source || !archives.has(layer.source) || layer.layout?.visibility === 'none') continue;
+    if (zoom < (layer.minzoom ?? 0) || zoom >= (layer.maxzoom ?? 24)) continue;
+    themes.add(layer.source);
   }
   return [...themes];
 }
@@ -3472,8 +3536,7 @@ async function main() {
   map.on('idle', () => document.dispatchEvent(new Event('ctos:idle')));
   const updateCoordinates = () => {
     const { lat, lng } = map.getCenter();
-    document.getElementById('view-latitude').textContent = `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? 'N' : 'S'}`;
-    document.getElementById('view-longitude').textContent = `${Math.abs(lng).toFixed(4)}° ${lng >= 0 ? 'E' : 'W'}`;
+    document.getElementById('view-coordinates').textContent = `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(4)}° ${lng >= 0 ? 'E' : 'W'}`;
   };
   updateCoordinates();
   map.on('move', updateCoordinates);

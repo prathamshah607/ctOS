@@ -23,12 +23,57 @@ export function normalizeQuery(value) {
     .normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 }
 
+// Accepts a latitude and a longitude, separated by a comma, semicolon or space, each written as any of:
+//   28.6139 | -28.6139 | 28.6139° N | N 28.6139 | 28°36'50"N | 28° 36' 50.04'' N | 28°36.834'N
+// Degree, minute and second marks may be typed in their typographic forms (º ′ ″ ’ ”) or as two apostrophes.
+// Hemisphere letters decide which number is which, so "77°12′E 28°36′N" works too; without letters, latitude comes first.
+const NUMBER = String.raw`\d+(?:\.\d*)?|\.\d+`;
+// A letter between the two numbers can end the first ("12 N 77 E") or start the second ("N12 E77"), so both readings
+// are tried: first with trailing letters preferred, then with a letter that precedes a number kept for the next one.
+const component = trailing => String.raw`([NSEW])?\s*([+-])?\s*(${NUMBER})\s*(?:°\s*(?:(${NUMBER})\s*'\s*(?:(${NUMBER})\s*"\s*)?)?)?(?:\s*([NSEW])${trailing})?`;
+const COORDINATE_PAIRS = ['', String.raw`(?!\s*[+-]?[\d.])`].map(trailing =>
+  new RegExp(String.raw`^\s*${component(trailing)}\s*(?:[,;]\s*|\s+)${component(trailing)}\s*$`, 'i'));
+
+function normalizeCoordinateMarks(text) {
+  return text
+    .replace(/(?:''|′′|’’|‘‘|´´)/g, '"')
+    .replace(/[″”“˝]/g, '"')
+    .replace(/[′’‘´`]/g, "'")
+    .replace(/[º˚]/g, '°')
+    .replace(/\s*\bdeg(?:rees?)?\b\.?/gi, '°');
+}
+
+// [value, axis] for one component, axis 'lat' / 'lng' when a hemisphere letter names it; null when malformed.
+function coordinateComponent([before, sign, degrees, minutes, seconds, after]) {
+  if (before && after) return null;
+  const hemisphere = (before || after || '').toUpperCase();
+  if (hemisphere && sign) return null; // "-12 S" is ambiguous
+  const min = minutes === undefined ? 0 : Number(minutes), sec = seconds === undefined ? 0 : Number(seconds);
+  if (min >= 60 || sec >= 60) return null;
+  if (minutes !== undefined && !Number.isInteger(Number(degrees))) return null; // "12.5°30'" is not a coordinate
+  if (seconds !== undefined && !Number.isInteger(min)) return null;
+  const negative = sign === '-' || hemisphere === 'S' || hemisphere === 'W';
+  const value = (Number(degrees) + min / 60 + sec / 3600) * (negative ? -1 : 1);
+  return [value, hemisphere ? (hemisphere === 'N' || hemisphere === 'S' ? 'lat' : 'lng') : null];
+}
+
 export function parseCoordinates(value) {
-  const match = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[,\s]\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$/.exec(String(value ?? ''));
-  if (!match) return null;
-  const lat = Number(match[1]);
-  const lng = Number(match[2]);
-  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const text = normalizeCoordinateMarks(String(value ?? ''));
+  for (const pattern of COORDINATE_PAIRS) {
+    const match = pattern.exec(text);
+    const result = match && coordinatePair(match);
+    if (result) return result;
+  }
+  return null;
+}
+
+function coordinatePair(match) {
+  const first = coordinateComponent(match.slice(1, 7)), second = coordinateComponent(match.slice(7, 13));
+  if (!first || !second) return null;
+  if (first[1] && first[1] === second[1]) return null; // two latitudes or two longitudes
+  const swapped = first[1] === 'lng' || second[1] === 'lat';
+  const [lat, lng] = (swapped ? [second[0], first[0]] : [first[0], second[0]]).map(number => Number(number.toFixed(6)) + 0);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   return { title: `${lat}, ${lng}`, subtitle: 'Coordinates · latitude, longitude', lat, lng, kind: 'coordinates' };
 }
 

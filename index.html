@@ -58,10 +58,8 @@
     <div class="app-shell">
       <aside class="sidebar" id="sidebar" aria-label="Map layers">
         <div class="sidebar-intro">
-          <div class="panel-heading"><span>CURRENT VIEW</span><button class="icon-button sidebar-close" id="close-sidebar" aria-label="Collapse sidebar" title="Collapse sidebar">←</button></div>
+          <div class="panel-heading"><output class="view-coordinates" id="view-coordinates" title="Centre of the map (latitude, longitude)" aria-label="Map centre">40.7484° N, 73.9857° W</output><button class="icon-button sidebar-close" id="close-sidebar" aria-label="Collapse sidebar" title="Collapse sidebar">←</button></div>
           <dl class="view-metadata">
-            <div><dt>LATITUDE</dt><dd id="view-latitude">40.7484° N</dd></div>
-            <div><dt>LONGITUDE</dt><dd id="view-longitude">73.9857° W</dd></div>
             <div><dt>MAP UPDATED ON</dt><dd><time id="release-date">—</time></dd></div>
           </dl>
           <p class="feature-prompt">Click a feature to expand its info.</p>
@@ -69,6 +67,7 @@
 
         <div class="sidebar-scroll">
           <div class="section-kicker"><span>MAP LAYERS</span><span>SELECT TO DISPLAY</span></div>
+          <div class="layer-master-actions"><button type="button" data-cards-off>Disable all layers</button><button type="button" data-cards-on>Enable all layers</button></div>
           <div id="layer-controls"></div>
         </div>
         <div class="appearance-tile" id="appearance-tile"></div>

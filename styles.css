@@ -499,3 +499,23 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .range-bare{width:100%;accent-color:#e7ef1d;margin:2px 0 8px}
 .detail-block h3 output{color:#e7ef1d;font-weight:500}
 .card-options.top{margin-top:0;padding-top:0;border-top:0}
+
+/* Current view: the map centre on one line beside the collapse button. */
+.panel-heading{gap:10px}
+.view-coordinates{color:#eee;font-size:12px;font-weight:600;letter-spacing:.01em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sidebar-intro .view-metadata{margin-top:10px}
+
+/* Card switches: show or hide a card's layers without touching its filters. */
+.layer-card-top{display:flex;align-items:stretch}
+.layer-card-top .layer-card-head{flex:1;min-width:0;padding-left:6px}
+.layer-switch{display:grid;place-items:center;padding:0 4px 0 12px;cursor:pointer;flex:none}
+.layer-switch input{appearance:none;width:15px;height:15px;margin:0;border:1px solid #aaa;border-radius:0;background:#0c0c0c;display:grid;place-items:center;cursor:pointer}
+.layer-switch input:checked{background:#e7ef1d;border-color:#e7ef1d}
+.layer-switch input:checked:after{content:'✓';color:#080808;font-size:11px;font-weight:700;line-height:1}
+.layer-switch input:focus-visible{outline:2px solid #e7ef1d;outline-offset:2px}
+.layer-switch:hover input{border-color:#fff}
+.layer-card.layer-off .layer-card-title,.layer-card.layer-off .card-count{opacity:.45}
+.layer-master-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 9px}
+.layer-master-actions button{padding:8px 10px;background:#161616;border:1px solid #666;color:#eee;font-size:10px;cursor:pointer}
+.layer-master-actions button:hover{border-color:#e7ef1d}
+@media(max-width:760px){.layer-master-actions button{min-height:40px}.layer-switch{padding-left:14px}.layer-switch input{width:18px;height:18px}}

@@ -30,6 +30,25 @@ test('decimal coordinates are valid at boundaries and reject out-of-range values
   assert.equal(parseCoordinates('Paris, France'), null);
 });
 
+test('degrees, minutes and seconds are accepted in the forms people paste', async () => {
+  const { parseCoordinates } = await geocoder;
+  const at = text => { const hit = parseCoordinates(text); return hit && [hit.lat, hit.lng]; };
+  const bengaluru = [12.9175, 77.646889];
+  assert.deepEqual(at(`12°55'03"N 77°38'48.8"E`), bengaluru);
+  assert.deepEqual(at(`12°55'03''N 77°38'48.8''E`), bengaluru, 'two apostrophes for seconds');
+  assert.deepEqual(at('12° 55′ 3″ N, 77° 38′ 48.8″ E'), bengaluru, 'prime marks and spaces');
+  assert.deepEqual(at('12°55’03”N 77°38’48.8”E'), bengaluru, 'curly quotes');
+  assert.deepEqual(at('12.9175° N, 77.6469° E'), [12.9175, 77.6469], 'the format the sidebar shows');
+  assert.deepEqual(at(`12°55.05'N, 77°38.8'E`), [12.9175, 77.646667], 'decimal minutes');
+  assert.deepEqual(at(`40°41'21"S 74°02'40"W`), [-40.689167, -74.044444], 'south and west are negative');
+  assert.deepEqual(at(`77°38'E 12°55'N`), [12.916667, 77.633333], 'letters decide the order');
+  assert.deepEqual(at('N12 E77'), [12, 77]);
+  assert.deepEqual(at('12 N 77 E'), [12, 77]);
+  assert.deepEqual(at('12 deg 30\' N, 77 deg E'), [12.5, 77]);
+  for (const bad of [`12°60'N 77°E`, `12.5°30'N 77E`, '-12 S, 77 E', '12 N 77 N', `91°N 0°E`, `0°N 181°E`]) assert.equal(at(bad), null, bad);
+  assert.equal(parseCoordinates(`12°55'03"N 77°38'48.8"E`).title, '12.9175, 77.646889');
+});
+
 test('local data load is shared and retried after a failed read', async () => {
   const { createGeocoder } = await geocoder;
   const sample = 'city_name\tcity_name_local\tadministrative_region\tcountry_name\tiso2\tlatitude\tlongitude\tpopulation\tfeature_code\nTestville\t\tState\tCountry\tXX\t12\t34\t10000\tPPL\n';
