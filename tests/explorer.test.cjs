@@ -382,3 +382,154 @@ test('class filters are inclusion sets shared by buildings, water and infrastruc
   same(evaluate('classFilter')('water', expr), ['in', expr, ['literal', []]]); // None shows nothing
   evaluate('applyOvertureSchema')(JSON.parse(fs.readFileSync(path.join(root, 'overture-schema.json'), 'utf8')));
 });
+
+test('land use resolves to a family by class, then subtype, then falls back to other', () => {
+  const family = evaluate('landUseFamilyOf');
+  assert.equal(family({ subtype: 'developed', class: 'retail' }), 'commercial');
+  assert.equal(family({ subtype: 'developed', class: 'residential' }), 'residential');
+  // a class Overture adds later still lands in the right family through its subtype
+  assert.equal(family({ subtype: 'education', class: 'brand_new_class' }), 'education');
+  assert.equal(family({ subtype: 'park' }), 'park');
+  assert.equal(family({ subtype: 'brand_new_subtype', class: 'brand_new_class' }), 'other');
+  assert.equal(family({}), 'other');
+});
+
+test('land use family table lists each class and subtype once, and the schema lists resolve', () => {
+  const families = evaluate('landUseFamilies');
+  const schema = JSON.parse(fs.readFileSync(path.join(root, 'overture-schema.json'), 'utf8'));
+  for (const key of ['classes', 'subtypes']) {
+    const all = families.flatMap(item => item[key].split(' ').filter(Boolean));
+    assert.equal(new Set(all).size, all.length, `a ${key} value appears in two families`);
+  }
+  // the MapLibre match expressions reject duplicate labels, so building the style proves they are valid
+  const style = evaluate("buildStyle('2026-12-16.0')");
+  assert.ok(style.layers.find(layer => layer.id === 'land-use').paint['fill-color'].length > 4);
+  // every value Overture currently publishes is accounted for (a new one only needs adding to the table)
+  const known = new Set(families.flatMap(item => [...item.classes.split(' '), ...item.subtypes.split(' ')]));
+  const missing = [...schema.landUseClass, ...schema.landUseSubtype].filter(value => !known.has(value));
+  assert.deepEqual(missing, []);
+});
+
+test('land use filters follow the ticked families and classes', () => {
+  const state = evaluate('state');
+  assert.equal(evaluate('landUseFilter')(), null);
+  state.landUse.delete('residential');
+  assert.equal(JSON.stringify(evaluate('landUseFilter')()).includes('"residential"'), true);
+  assert.equal(JSON.stringify(evaluate('landUseFilter')()).includes('"park"'), true);
+  state.landUse.add('residential');
+  assert.equal(evaluate('landUseFilter')(), null);
+});
+
+test('road details are read from the JSON text Overture stores on each segment', () => {
+  const speed = evaluate('roadSpeedKmh');
+  assert.equal(Math.round(speed({ speed_limits: '[{"max_speed":{"unit":"mph","value":25}}]' })), 40);
+  assert.equal(speed({ speed_limits: '[{"max_speed":{"unit":"km/h","value":50}}]' }), 50);
+  assert.equal(speed({}), -1);
+  assert.equal(speed({ speed_limits: 'not json' }), -1);
+  const band = evaluate('roadSpeedBand');
+  const bands = evaluate('roadSpeedBands');
+  assert.equal(bands[band({ speed_limits: '[{"max_speed":{"unit":"mph","value":25}}]' })][0], 40);
+  assert.equal(bands[band({ speed_limits: '[{"max_speed":{"unit":"km/h","value":130}}]' })][0], Infinity);
+  assert.equal(band({}), -1);
+  const surface = evaluate('roadSurfaceId');
+  assert.equal(surface({ road_surface: '[{"value":"asphalt"}]' }), 'paved');
+  assert.equal(surface({ road_surface: '[{"value":"paving_stones"}]' }), 'stones');
+  assert.equal(surface({ road_surface: '[{"value":"gravel"}]' }), 'unpaved');
+  assert.equal(surface({ road_surface: '[{"value":"never_seen"}]' }), 'other');
+  assert.equal(surface({}), 'unknown');
+  const structure = evaluate('roadStructureId');
+  assert.equal(structure({ road_flags: '[{"values":["is_bridge"]}]' }), 'bridge');
+  assert.equal(structure({ road_flags: '[{"values":["is_indoor","is_tunnel"]}]' }), 'tunnel');
+  assert.equal(structure({ subclass: 'link' }), 'ramp');
+  assert.equal(structure({}), 'ground');
+});
+
+test('every road colour mode builds a valid style expression', () => {
+  const state = evaluate('state');
+  for (const [mode] of evaluate('roadModes')) {
+    state.roadColor = mode;
+    const style = evaluate("buildStyle('2026-12-16.0')");
+    const paint = style.layers.find(layer => layer.id === 'roads').paint['line-color'];
+    assert.ok(Array.isArray(paint), mode);
+    assert.equal(JSON.stringify(paint).includes('undefined'), false, mode);
+  }
+  state.roadColor = 'class';
+});
+
+test('building height uses recorded height, then floors, and the minimum-height filter follows it', () => {
+  const height = evaluate('recordedHeightOf');
+  assert.equal(height({ height: 42 }), 42);
+  assert.equal(Math.round(height({ num_floors: 10 })), 32);
+  assert.equal(height({}), -1);
+  const band = evaluate('heightBandOf');
+  assert.equal(band({ height: 5 }), 0);
+  assert.equal(band({ height: 250 }), evaluate('buildingHeightBands').length - 1);
+  assert.equal(band({}), -1);
+  const state = evaluate('state');
+  assert.equal(evaluate('buildingHeightFilter')(), null);
+  state.buildingMinHeight = 60;
+  assert.equal(evaluate('heightSelected')({ height: 80 }), true);
+  assert.equal(evaluate('heightSelected')({ height: 20 }), false);
+  assert.equal(evaluate('heightSelected')({}), false);
+  assert.ok(JSON.stringify(evaluate('buildingFilter')()).includes('60'));
+  state.buildingMinHeight = 0;
+  for (const mode of ['height', 'roof_shape']) {
+    state.buildingColor = mode;
+    assert.ok(Array.isArray(evaluate('buildingColor')()));
+  }
+  state.buildingColor = 'function';
+});
+
+test('land cover, regions and land use are one layer with their own filters', () => {
+  const same = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+  const state = evaluate('state');
+  const schema = JSON.parse(fs.readFileSync(path.join(root, 'overture-schema.json'), 'utf8'));
+  // every value Overture publishes has a presentation entry (new ones are generated, so this only guards the fallback)
+  same(evaluate('landCoverItems').map(item => item[0]).sort(), [...schema.landCoverSubtype].sort());
+  same(evaluate('divisionLevels').map(item => item[0]), schema.divisionSubtype);
+  same(evaluate('roofShapes').map(item => item[0]).sort(), [...schema.roofShape].sort());
+  assert.equal(evaluate('landCoverFilter')().length, 3);
+  state.landCover.delete('forest');
+  assert.equal(JSON.stringify(evaluate('landCoverFilter')()).includes('"forest"'), false);
+  assert.equal(JSON.stringify(evaluate('landCoverFilter')()).includes('"grass"'), true);
+  state.landCover.add('forest');
+  assert.equal(evaluate('divisionLevelFilter')(), null);
+  state.divisionLevels.delete('microhood');
+  assert.equal(JSON.stringify(evaluate('divisionLevelFilter')()).includes('microhood'), false);
+  state.divisionLevels.add('microhood');
+  const ids = evaluate("buildStyle('2026-12-16.0')").layers.map(layer => layer.id);
+  assert.ok(ids.includes('division-focus') && ids.includes('land-cover') && ids.includes('land-use'));
+  // a vocabulary update adds new values without code changes
+  evaluate('applyOvertureSchema')({ landCoverSubtype: ['forest', 'lava'], divisionSubtype: ['country', 'galaxy'], roofShape: ['flat', 'zigzag'] });
+  assert.ok(evaluate('landCoverItems').some(item => item[0] === 'lava'));
+  assert.ok(evaluate('divisionLevels').some(item => item[0] === 'galaxy'));
+  assert.ok(evaluate('roofShapes').some(item => item[0] === 'zigzag'));
+  evaluate('applyOvertureSchema')(schema);
+});
+
+test('point-in-region and area helpers behave', () => {
+  const square = [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]];
+  const hole = [[2, 2], [4, 2], [4, 4], [2, 4], [2, 2]];
+  assert.equal(evaluate('insidePolygons')([5, 5], [square]), true);
+  assert.equal(evaluate('insidePolygons')([11, 5], [square]), false);
+  assert.equal(evaluate('insidePolygons')([3, 3], [[square[0], hole]]), false);
+  assert.ok(evaluate('groundFeatureArea')({ type: 'Polygon', coordinates: square }) > 0);
+});
+
+test('a region scope is dropped once the view has left the region, and keeps its own shape until then', () => {
+  const state = evaluate('state');
+  document.querySelectorAll = () => [];
+  const square = [[[0, 0], [1, 0], [1, 0.5], [0, 1], [0, 0]]];
+  context.viewStub = { getBounds: () => ({ getWest: () => 10, getEast: () => 11, getSouth: () => 10, getNorth: () => 11 }), getSource: () => undefined };
+  vm.runInContext('map = viewStub', context);
+  state.regionFocus = { id: 'a', name: 'Far away', subtype: 'locality', polygons: [square] };
+  evaluate('validateRegionFocus')();
+  assert.equal(state.regionFocus, null);
+  context.viewStub.getBounds = () => ({ getWest: () => 0.5, getEast: () => 2, getSouth: () => 0.5, getNorth: () => 2 });
+  state.regionFocus = { id: 'a', name: 'Here', subtype: 'locality', polygons: [square] };
+  evaluate('validateRegionFocus')();
+  assert.equal(state.regionFocus.name, 'Here');
+  state.regionFocus = null;
+  vm.runInContext('map = undefined', context);
+  delete document.querySelectorAll;
+});

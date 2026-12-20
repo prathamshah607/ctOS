@@ -117,9 +117,12 @@ if (!check) {
 {
   const raw = 'https://raw.githubusercontent.com/OvertureMaps/schema/main/packages';
   const load = async file => (await (await get(`${raw}/${file}`)).json()).$defs;
-  const [infra, water, building, segment] = await Promise.all([
+  const [infra, water, landUse, landCover, division, building, segment] = await Promise.all([
     load('overture-schema-theme-base/tests/infrastructure_baseline_schema.json'),
     load('overture-schema-theme-base/tests/water_baseline_schema.json'),
+    load('overture-schema-theme-base/tests/land_use_baseline_schema.json'),
+    load('overture-schema-theme-base/tests/land_cover_baseline_schema.json'),
+    load('overture-schema-theme-divisions/tests/division_baseline_schema.json'),
     load('overture-schema-theme-buildings/tests/building_baseline_schema.json'),
     load('overture-schema-theme-transportation/tests/segment_baseline_schema.json'),
   ]);
@@ -139,6 +142,11 @@ if (!check) {
     infrastructureClass: values(infra, 'InfrastructureClass'),
     waterSubtype: values(water, 'WaterSubtype'),
     waterClass: values(water, 'WaterClass'),
+    landUseSubtype: values(landUse, 'LandUseSubtype'),
+    landUseClass: values(landUse, 'LandUseClass'),
+    landCoverSubtype: values(landCover, 'LandCoverSubtype'),
+    divisionSubtype: values(division, 'DivisionSubtype'),
+    roofShape: values(building, 'RoofShape'),
     placeGroups,
     taxonomyRelease: globalThis.taxonomy.release,
     taxonomyCount: globalThis.taxonomy.lines.length - 1,

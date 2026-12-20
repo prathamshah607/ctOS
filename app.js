@@ -120,7 +120,240 @@ const facilityClassList = `aerialway_station airport airport_gate airstrip apron
 
 const buildingClasses = `agricultural allotment_house apartments barn beach_hut boathouse bridge_structure bungalow bunker cabin carport cathedral chapel church civic college commercial cowshed detached digester dormitory dwelling_house factory farm farm_auxiliary fire_station garage garages ger glasshouse government grandstand greenhouse guardhouse hangar hospital hotel house houseboat hut industrial kindergarten kiosk library manufacture military monastery mosque office outbuilding parking pavilion post_office presbytery public religious residential retail roof school semi semidetached_house service shed shelter shrine silo slurry_tank sports_centre sports_hall stable stadium static_caravan stilt_house storage_tank sty supermarket synagogue temple terrace toilets train_station transformer_tower transportation trullo university warehouse wayside_shrine`.split(' ');
 
-// Buildings, water and infrastructure each have a flat Overture `class` list that refines the layer's `subtype`
+// ---- Land use -----------------------------------------------------------------------------
+// The ground is coloured by what it is used for. Overture's land_use `class` is detailed (about 110 values and
+// growing) and `subtype` is its coarse parent, so each feature is resolved to a "use family" by class first and by
+// subtype second. A class Overture adds later therefore still lands in the right family through its subtype, and
+// anything neither list knows shows as "Other developed land". The class and subtype lists themselves come from
+// overture-schema.json (scripts/update.mjs); only the family table below is hand-written presentation.
+// Colours echo the building function colours so a school's ground and its roof agree.
+const landUseFamilies = [
+  { id: 'residential', label: 'Residential', color: '#f6a889', subtypes: 'residential', classes: 'residential static_caravan' },
+  { id: 'commercial', label: 'Commercial & retail', color: '#74b9f4', subtypes: '', classes: 'commercial retail' },
+  { id: 'industrial', label: 'Industrial', color: '#dba98a', subtypes: '', classes: 'industrial works garages' },
+  { id: 'civic', label: 'Civic & institutional', color: '#9bb7f0', subtypes: '', classes: 'institutional' },
+  { id: 'education', label: 'Education', color: '#f1cf65', subtypes: 'education', classes: 'education school college university kindergarten music_school driving_school schoolyard' },
+  { id: 'medical', label: 'Medical', color: '#f07d91', subtypes: 'medical', classes: 'hospital clinic doctors' },
+  { id: 'religious', label: 'Religious', color: '#c7a1ed', subtypes: 'religious', classes: 'religious' },
+  { id: 'cemetery', label: 'Cemeteries', color: '#a99bbd', subtypes: 'cemetery', classes: 'cemetery grave_yard' },
+  { id: 'park', label: 'Parks & gardens', color: '#7fcf8c', subtypes: 'park grass', classes: 'park garden green grass village_green playground flowerbed dog_park' },
+  { id: 'nature', label: 'Nature & protected', color: '#4fa46a', subtypes: 'protected managed', classes: 'aboriginal_land environmental forest national_park natural_monument nature_reserve protected protected_landscape_seascape species_management_area state_park strict_nature_reserve wilderness_area' },
+  { id: 'agriculture', label: 'Farming & growing', color: '#b1c96c', subtypes: 'agriculture horticulture aquaculture', classes: 'allotments animal_keeping aquaculture farmland farmyard greenhouse_horticulture meadow orchard plant_nursery vineyard' },
+  { id: 'recreation', label: 'Sport & recreation', color: '#9dc779', subtypes: 'recreation entertainment golf campground winter_sports', classes: 'beach_resort camp_site downhill driving_range fairway fatbike hike ice_skate lateral_water_hazard marina nordic obstacle_course pitch range recreation_ground resort rough ski_jump skitour sled sleigh snow_park stadium tee theme_park track water_hazard water_park winter_sports zoo golf_course' },
+  { id: 'transport', label: 'Transport & public space', color: '#a5c5d6', subtypes: 'transportation pedestrian', classes: 'airfield connection highway pedestrian plaza railway traffic_island' },
+  { id: 'military', label: 'Military', color: '#a5a87a', subtypes: 'military', classes: 'barracks base bunker danger_area military military_hospital military_school naval_base nuclear_explosion_site training_area trench' },
+  { id: 'extraction', label: 'Construction & extraction', color: '#c9a46e', subtypes: 'construction resource_extraction landfill', classes: 'brownfield construction greenfield landfill logging peat_cutting quarry salt_pond' },
+  { id: 'other', label: 'Other developed land', color: '#8b9a94', subtypes: 'developed', classes: '' },
+];
+// Fallback for offline use; overture-schema.json replaces it at startup.
+const landUseClasses = `aboriginal_land airfield allotments animal_keeping aquaculture barracks base beach_resort brownfield bunker camp_site cemetery clinic college commercial connection construction danger_area doctors dog_park downhill driving_range driving_school education environmental fairway farmland farmyard fatbike flowerbed forest garages garden golf_course grass grave_yard green greenfield greenhouse_horticulture highway hike hospital ice_skate industrial institutional kindergarten landfill lateral_water_hazard logging marina meadow military military_hospital military_school music_school national_park natural_monument nature_reserve naval_base nordic nuclear_explosion_site obstacle_course orchard park peat_cutting pedestrian pitch plant_nursery playground plaza protected protected_landscape_seascape quarry railway range recreation_ground religious residential resort retail rough salt_pond school schoolyard ski_jump skitour sled sleigh snow_park species_management_area stadium state_park static_caravan strict_nature_reserve tee theme_park track traffic_island training_area trench university village_green vineyard water_hazard water_park wilderness_area winter_sports works zoo`.split(' ');
+const landUseFamilyById = Object.fromEntries(landUseFamilies.map(family => [family.id, family]));
+const words = text => text.split(' ').filter(Boolean);
+const landUseOther = 'other';
+// Which family a land_use feature belongs to; the JS twin of landUseFamilyExpression().
+function landUseFamilyOf(properties = {}) {
+  const hit = key => landUseFamilies.find(family => words(family[key]).includes(properties[key === 'classes' ? 'class' : 'subtype']));
+  return (hit('classes') || hit('subtypes') || landUseFamilyById[landUseOther]).id;
+}
+// Class decides first, subtype is the fallback, and `other` catches the rest.
+function landUseFamilyExpression() {
+  const pairs = key => landUseFamilies.flatMap(family => words(family[key]).length ? [words(family[key]), family.id] : []);
+  const bySubtype = ['match', ['coalesce', ['get', 'subtype'], ''], ...pairs('subtypes'), landUseOther];
+  return ['match', ['coalesce', ['get', 'class'], ''], ...pairs('classes'), bySubtype];
+}
+function landUseColor() {
+  return ['match', landUseFamilyExpression(), ...landUseFamilies.flatMap(family => [family.id, featureColor(family.color)]), featureColor(landUseFamilyById[landUseOther].color)];
+}
+function landUseOpacity() {
+  const light = mapThemes[state.mapTheme].light;
+  return Math.min(.95, state.landUseOpacity * (light ? 1.15 : 1));
+}
+// null while every family and class is shown, so the layers keep a plain filter.
+function landUseFilter() {
+  const checks = [];
+  if (state.landUse.size < landUseFamilies.length) checks.push(['in', landUseFamilyExpression(), ['literal', [...state.landUse]]]);
+  const classes = classFilter('landuse', ['coalesce', ['get', 'class'], 'unknown']);
+  if (classes) checks.push(classes);
+  return checks.length ? ['all', ...checks] : null;
+}
+function landUseLayerFilter(geometry) {
+  const filter = landUseFilter();
+  const type = ['==', ['geometry-type'], geometry];
+  return filter ? ['all', type, filter] : type;
+}
+
+// ---- Land cover, regions, road details and building form -----------------------------------------
+// Presentation tables for the rest of the "ground" and for the new colour modes. Which values exist comes from
+// overture-schema.json; a value added there gets a generated label and colour, so these lists only choose looks.
+// Land cover is what the surface is made of, so its palette is earthy and kept apart from the use palette above.
+const landCoverItems = [
+  ['forest', 'Forest', '#2f8a56'], ['shrub', 'Shrub', '#7a9a4a'], ['grass', 'Grass', '#93c05c'],
+  ['crop', 'Cropland', '#cdb858'], ['wetland', 'Wetland', '#4f9a96'], ['mangrove', 'Mangrove', '#2b8a6e'],
+  ['moss', 'Moss & lichen', '#86a67a'], ['barren', 'Bare ground', '#b3a38a'], ['snow', 'Snow & ice', '#dbe8f0'],
+  ['urban', 'Built-up', '#8d949a'],
+];
+// Coarse to fine, as Overture orders them. Boundaries, labels and the region list all follow this order.
+const divisionLevels = [
+  ['country', 'Country'], ['dependency', 'Dependency'], ['macroregion', 'Macro-region'], ['region', 'Region / state'],
+  ['macrocounty', 'Macro-county'], ['county', 'County'], ['localadmin', 'Local authority'], ['locality', 'City or town'],
+  ['borough', 'Borough'], ['macrohood', 'Large district'], ['neighborhood', 'Neighbourhood'], ['microhood', 'Micro-neighbourhood'],
+];
+// Each level gets its own outline colour so the outlines read as a map of what is nested in what.
+const divisionLevelColors = { country: '#ffffff', dependency: '#e4e4e4', macroregion: '#f5b653', region: '#f58f4f', macrocounty: '#ee6a54', county: '#d94a7a', localadmin: '#b79ad8', locality: '#7fd1c0', borough: '#6fd3c8', macrohood: '#8fd9a0', neighborhood: '#c1e07c', microhood: '#ecd85f' };
+const divisionLevelColor = id => divisionLevelColors[id] || generatedColor(id);
+function divisionOutlineColor() {
+  return ['match', ['get', 'subtype'], ...divisionLevels.flatMap(([id]) => [id, featureColor(divisionLevelColor(id))]), featureColor(NO_DATA_COLOR)];
+}
+const roofShapes = [
+  ['flat', '#8fa3a0'], ['gabled', '#e3b97a'], ['hipped', '#d98a5e'], ['gambrel', '#c47a7a'], ['half_hipped', '#e0a0b0'],
+  ['mansard', '#b79ad8'], ['pyramidal', '#8cc1e8'], ['skillion', '#7fd1c0'], ['dome', '#f2d65f'], ['onion', '#f0a24f'],
+  ['round', '#9fd884'], ['spherical', '#b8e07a'], ['saltbox', '#d6a2e8'], ['sawtooth', '#a0b0e8'],
+];
+const NO_DATA_COLOR = '#667571';
+
+// Roads: Overture stores speed limits, surfaces and flags as JSON text on each segment, so both the map (as style
+// expressions) and the legend (as plain JS) read the first rule. They are written as twins and tested against each other.
+const roadSpeedBands = [
+  [20, '#6fd3c8'], [30, '#8fd9a0'], [40, '#c1e07c'], [50, '#ecd85f'], [60, '#f5b653'], [80, '#f58f4f'], [100, '#ee6a54'], [Infinity, '#d94a7a'],
+];
+const kmhToMph = kmh => Math.round(kmh / 1.609344);
+const roadSpeedLabel = band => Number.isFinite(band[0]) ? `Up to ${band[0]} km/h · ${kmhToMph(band[0])} mph` : `Over ${roadSpeedBands.at(-2)[0]} km/h · ${kmhToMph(roadSpeedBands.at(-2)[0])} mph`;
+const roadSurfaceFamilies = [
+  { id: 'paved', label: 'Paved', color: '#8cc1e8', values: 'paved asphalt concrete concrete_plates' },
+  { id: 'stones', label: 'Stone & setts', color: '#e3b97a', values: 'paving_stones cobblestone sett pebblestone' },
+  { id: 'unpaved', label: 'Unpaved', color: '#d98a5e', values: 'unpaved gravel fine_gravel compacted dirt earth ground sand' },
+  { id: 'other', label: 'Other surface', color: '#b79ad8', values: '' },
+];
+const roadStructures = [
+  { id: 'bridge', label: 'Bridge', color: '#f2b87e' },
+  { id: 'tunnel', label: 'Tunnel or covered', color: '#b79ad8' },
+  { id: 'ramp', label: 'Ramp or link', color: '#8cc1e8' },
+  { id: 'ground', label: 'At ground level', color: '#8a9a96' },
+];
+const roadModes = [['class', 'Road class'], ['speed', 'Speed limit'], ['surface', 'Surface'], ['structure', 'Bridges & tunnels']];
+const drivableClasses = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'living_street', 'unclassified', 'service'];
+
+function jsonRules(value) {
+  try { const rules = JSON.parse(value); return Array.isArray(rules) ? rules : []; } catch { return []; }
+}
+// -1 when the segment records no speed limit
+function roadSpeedKmh(properties) {
+  const limit = jsonRules(properties.speed_limits)[0]?.max_speed;
+  const value = Number(limit?.value);
+  if (!limit || !Number.isFinite(value)) return -1;
+  return limit.unit === 'mph' ? value * 1.609344 : value;
+}
+function roadSpeedBand(properties) {
+  const kmh = roadSpeedKmh(properties);
+  return kmh < 0 ? -1 : roadSpeedBands.findIndex(band => Math.round(kmh) <= band[0]);
+}
+function roadSurfaceId(properties) {
+  const value = jsonRules(properties.road_surface)[0]?.value;
+  if (typeof value !== 'string' || !value) return 'unknown';
+  return (roadSurfaceFamilies.find(family => words(family.values).includes(value)) || roadSurfaceFamilies.at(-1)).id;
+}
+function roadStructureId(properties) {
+  const flags = String(properties.road_flags || '');
+  if (flags.includes('is_bridge')) return 'bridge';
+  if (['is_tunnel', 'is_indoor', 'is_covered'].some(flag => flags.includes(flag))) return 'tunnel';
+  if (flags.includes('is_link') || properties.subclass === 'link') return 'ramp';
+  return 'ground';
+}
+// The text of the first `"value":` in a JSON-string property, or '' when there is none.
+function jsonFirstValue(property, quoted) {
+  const key = quoted ? '"value":"' : '"value":';
+  const end = quoted ? '"' : '}';
+  return ['let', 'doc', ['coalesce', ['get', property], ''],
+    ['let', 'at', ['index-of', key, ['var', 'doc']],
+      ['case', ['<', ['var', 'at'], 0], '',
+        ['let', 'rest', ['slice', ['var', 'doc'], ['+', ['var', 'at'], key.length]],
+          ['slice', ['var', 'rest'], 0, ['max', 0, ['index-of', end, ['var', 'rest']]]]]]]];
+}
+function roadSpeedExpression() {
+  const text = ['coalesce', ['get', 'speed_limits'], ''];
+  const number = ['to-number', jsonFirstValue('speed_limits', false), -1];
+  return ['case', ['<', ['index-of', '"value":', text], 0], -1, ['>=', ['index-of', '"mph"', text], 0], ['*', number, 1.609344], number];
+}
+function roadColor() {
+  const unknown = featureColor(NO_DATA_COLOR);
+  if (state.roadColor === 'speed') {
+    return ['step', ['round', roadSpeedExpression()], unknown, 0, featureColor(roadSpeedBands[0][1]),
+      ...roadSpeedBands.slice(1).flatMap((band, index) => [roadSpeedBands[index][0] + 1, featureColor(band[1])])];
+  }
+  if (state.roadColor === 'surface') {
+    return ['match', jsonFirstValue('road_surface', true), '', unknown,
+      ...roadSurfaceFamilies.filter(family => family.values).flatMap(family => [words(family.values), featureColor(family.color)]),
+      featureColor(roadSurfaceFamilies.at(-1).color)];
+  }
+  if (state.roadColor === 'structure') {
+    const flags = ['coalesce', ['get', 'road_flags'], ''];
+    const color = id => featureColor(roadStructures.find(item => item.id === id).color);
+    return ['case', ['in', 'is_bridge', flags], color('bridge'),
+      ['any', ['in', 'is_tunnel', flags], ['in', 'is_indoor', flags], ['in', 'is_covered', flags]], color('tunnel'),
+      ['any', ['in', 'is_link', flags], ['==', ['get', 'subclass'], 'link']], color('ramp'), color('ground')];
+  }
+  return colorExpression('roads');
+}
+
+// Buildings: height is the recorded height, or floors at 3.2 m, and -1 when the tile has neither.
+const buildingHeightBands = [
+  [0, '#5c7fa8', 'Under 6 m'], [6, '#4d9fb8', '6–12 m'], [12, '#56bfa2', '12–20 m'], [20, '#a6d46b', '20–35 m'],
+  [35, '#f0d85a', '35–60 m'], [60, '#f4a74f', '60–100 m'], [100, '#ee6a54', '100–200 m'], [200, '#d6407c', '200 m and taller'],
+];
+const heightFilterSteps = [0, 5, 10, 15, 20, 30, 40, 60, 80, 100, 150, 200, 300];
+function buildingRecordedHeight() {
+  return ['case', ['has', 'height'], ['to-number', ['get', 'height'], -1], ['has', 'num_floors'], ['*', ['to-number', ['get', 'num_floors'], 0], 3.2], -1];
+}
+function recordedHeightOf(properties) {
+  const height = Number(properties.height), floors = Number(properties.num_floors);
+  if (properties.height !== undefined && Number.isFinite(height)) return height;
+  return properties.num_floors !== undefined && Number.isFinite(floors) ? floors * 3.2 : -1;
+}
+function heightBandOf(properties) {
+  const height = recordedHeightOf(properties);
+  return height < 0 ? -1 : buildingHeightBands.findLastIndex(band => height >= band[0]);
+}
+function heightSelected(properties) {
+  return !state.buildingMinHeight || recordedHeightOf(properties) >= state.buildingMinHeight;
+}
+function buildingHeightFilter() {
+  return state.buildingMinHeight ? ['>=', buildingRecordedHeight(), state.buildingMinHeight] : null;
+}
+function roofShapeColor() {
+  return ['match', ['get', 'roof_shape'], ...roofShapes.flatMap(([name, color]) => [name, featureColor(color)]), featureColor(NO_DATA_COLOR)];
+}
+function formColor(properties) {
+  if (state.buildingColor === 'height') { const band = heightBandOf(properties); return featureColor(band < 0 ? NO_DATA_COLOR : buildingHeightBands[band][1]); }
+  const shape = roofShapes.find(item => item[0] === properties.roof_shape);
+  return featureColor(shape ? shape[1] : NO_DATA_COLOR);
+}
+function buildingFormColor() {
+  if (state.buildingColor === 'height') {
+    return ['step', buildingRecordedHeight(), featureColor(NO_DATA_COLOR), ...buildingHeightBands.flatMap(([min, color]) => [min, featureColor(color)])];
+  }
+  return roofShapeColor();
+}
+
+// Regions: the divisions in the tiles, filtered by level, named and clickable as a scope for the ground breakdowns.
+function divisionLevelFilter() {
+  return state.divisionLevels.size === divisionLevels.length ? null : ['in', ['get', 'subtype'], ['literal', [...state.divisionLevels]]];
+}
+function divisionLayerFilter(...extra) {
+  const filters = [divisionLevelFilter(), ...extra].filter(Boolean);
+  return filters.length ? ['all', ...filters] : ['literal', true];
+}
+function landCoverColor() {
+  return ['match', ['get', 'subtype'], ...landCoverItems.flatMap(([name, , color]) => [name, featureColor(color)]), featureColor(NO_DATA_COLOR)];
+}
+function landCoverFilter() {
+  const base = ['==', ['geometry-type'], 'Polygon'];
+  return state.landCover.size === landCoverItems.length ? base : ['all', base, ['in', ['get', 'subtype'], ['literal', [...state.landCover]]]];
+}
+function landCoverOpacity() {
+  return Math.min(.95, state.landCoverOpacity * (mapThemes[state.mapTheme].light ? 1.2 : 1));
+}
+
+// Buildings, water, infrastructure and land use each have a flat Overture `class` list that refines the layer's `subtype`
 // (the group checkboxes in the left panel). Overture defines no link between the two, so they stay independent
 // filters. Every class list works the same way: an inclusion set where checked means shown, plus one "other"
 // entry for values the list does not know.
@@ -129,6 +362,7 @@ const classKinds = {
   buildings: { values: () => buildingClasses, source: 'buildings', layer: 'building', noun: 'building types', placeholder: 'Find a building type…' },
   water: { values: () => waterClasses, source: 'base', layer: 'water', noun: 'water classes', placeholder: 'Find a water class…' },
   facilities: { values: () => facilityClassList, source: 'base', layer: 'infrastructure', noun: 'infrastructure types', placeholder: 'Find a type, e.g. bench…' },
+  landuse: { values: () => landUseClasses, source: 'base', layer: 'land_use', noun: 'land use classes', placeholder: 'Find a use, e.g. retail…' },
 };
 const allClassSelection = kind => new Set([...classKinds[kind].values(), OTHER_CLASS]);
 const classTotal = kind => classKinds[kind].values().length + 1;
@@ -143,9 +377,21 @@ const state = {
   mapTheme: savedMapTheme(),
   selected: Object.fromEntries(Object.entries(groups).map(([key, group]) => [key, new Set(key === 'facilities' ? [] : group.items.map(item => item[0]))])),
   classSel: Object.fromEntries(Object.keys(classKinds).map(kind => [kind, allClassSelection(kind)])),
-  classObserved: { buildings: new Map(), water: new Map(), facilities: new Map() },
-  classViewOnly: { buildings: true, water: true, facilities: true },
-  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: false, bathymetry: false, landPoints: false, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: false, connectors: false, ferries: true, buildingParts: false, roofDetails: true },
+  classObserved: { buildings: new Map(), water: new Map(), facilities: new Map(), landuse: new Map() },
+  classViewOnly: { buildings: true, water: true, facilities: true, landuse: true },
+  landUse: new Set(landUseFamilies.map(family => family.id)),
+  landUseOpacity: 0.6,
+  landUseShare: new Map(),
+  landCover: new Set(landCoverItems.map(item => item[0])),
+  landCoverOpacity: 0.5,
+  landCoverShare: new Map(),
+  divisionLevels: new Set(divisionLevels.map(level => level[0])),
+  regionFocus: null,
+  regionQuery: '',
+  groundTab: 'use',
+  roadColor: 'class',
+  buildingMinHeight: 0,
+  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: true, roadLabels: true, divisionOutlines: false, bathymetry: false, landPoints: false, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: false, connectors: false, ferries: true, buildingParts: false, roofDetails: true },
   placeCategories: new Set(),
   placeGroup: '',
   placeQuery: '',
@@ -224,6 +470,14 @@ function applyOvertureSchema(schema) {
   if (buildings) buildingClasses.splice(0, buildingClasses.length, ...buildings);
   const facade = validValues(schema.facadeMaterial);
   if (facade) syncList(facadeMaterials, facade, colorPair);
+  const landCover = validValues(schema.landCoverSubtype);
+  if (landCover) syncList(landCoverItems, landCover, item);
+  const divisions = validValues(schema.divisionSubtype);
+  if (divisions) syncList(divisionLevels, divisions, value => [value, humanize(value)]);
+  const roofs = validValues(schema.roofShape);
+  if (roofs) syncList(roofShapes, roofs, colorPair);
+  const landUse = validValues(schema.landUseClass);
+  if (landUse) landUseClasses.splice(0, landUseClasses.length, ...landUse);
   const infrastructure = validValues(schema.infrastructureClass);
   if (infrastructure) facilityClassList.splice(0, facilityClassList.length, ...infrastructure);
   if (Array.isArray(schema.placeGroups)) {
@@ -234,6 +488,8 @@ function applyOvertureSchema(schema) {
 
   for (const [key, group] of Object.entries(groups)) state.selected[key] = new Set(key === 'facilities' ? [] : group.items.map(entry => entry[0]));
   for (const kind of Object.keys(classKinds)) state.classSel[kind] = allClassSelection(kind);
+  state.landCover = new Set(landCoverItems.map(entry => entry[0]));
+  state.divisionLevels = new Set(divisionLevels.map(level => level[0]));
 }
 
 async function loadOvertureSchema() {
@@ -338,7 +594,9 @@ function placeColor() {
 function buildingFilter() {
   const functionFilter = selectionFilter('buildings', 'subtype');
   const classes = classFilter('buildings', ['coalesce', ['get', 'class'], 'unknown']);
-  return classes ? ['all', functionFilter, classes] : functionFilter;
+  const tall = buildingHeightFilter();
+  const filters = [functionFilter, classes, tall].filter(Boolean);
+  return filters.length === 1 ? functionFilter : ['all', ...filters];
 }
 
 // null when every class is selected, so the layer keeps its plain filter.
@@ -382,10 +640,12 @@ function buildingLayerFilters() {
   const roofs = activeShapedRoofFilter();
   const solid = ['!=', ['get', 'has_parts'], true];
   const shaped = ['all', building, aboveGround, solid, roofs];
-  const shapedPart = ['all', aboveGround, roofs];
+  const tall = buildingHeightFilter() || ['literal', true];
+  const shapedPart = ['all', aboveGround, roofs, tall];
   return {
+    'building-part-footprints': tall,
     'building-extrusions': ['all', building, aboveGround, solid, ['!', roofs]],
-    'building-part-extrusions': ['all', aboveGround, ['!', roofs]],
+    'building-part-extrusions': ['all', aboveGround, ['!', roofs], tall],
     'building-shaped-walls': shaped, 'building-shaped-pick': shaped,
     'building-part-shaped-walls': shapedPart, 'building-part-shaped-pick': shapedPart,
   };
@@ -404,6 +664,7 @@ function buildingFunctionColor(part = false) {
 
 function buildingColor(part = false) {
   const functionColor = buildingFunctionColor(part);
+  if (state.buildingColor === 'height' || state.buildingColor === 'roof_shape') return buildingFormColor();
   if (state.buildingColor === 'facade_color') return ['case', ['has', 'facade_color'], recordedFeatureColor(['get', 'facade_color'], functionColor), functionColor];
   if (state.buildingColor === 'facade_material') return ['match', ['get', 'facade_material'], ...facadeMaterials.flatMap(([name, color]) => [name, featureColor(color)]), functionColor];
   return functionColor;
@@ -423,34 +684,35 @@ function buildStyle(release) {
   return {
     version: 8,
     glyphs: GLYPHS,
-    sources: { ...Object.fromEntries(['base', 'buildings', 'transportation', 'divisions', 'places', 'addresses'].map(theme => [theme, source(theme, release)])), 'place-results': { type: 'geojson', data: EMPTY_FEATURES } },
+    sources: { ...Object.fromEntries(['base', 'buildings', 'transportation', 'divisions', 'places', 'addresses'].map(theme => [theme, source(theme, release)])), 'place-results': { type: 'geojson', data: EMPTY_FEATURES }, 'region-focus': { type: 'geojson', data: EMPTY_FEATURES } },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#172b2c' } },
       { id: 'land', type: 'fill', source: 'base', 'source-layer': 'land', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#243936' } },
       { id: 'land-points', type: 'circle', source: 'base', 'source-layer': 'land', filter: ['==', ['geometry-type'], 'Point'], layout: { visibility: 'none' }, paint: { 'circle-color': '#9bbd91', 'circle-radius': 3, 'circle-stroke-color': '#172b2c', 'circle-stroke-width': 1 } },
       { id: 'land-lines', type: 'line', source: 'base', 'source-layer': 'land', filter: ['==', ['geometry-type'], 'LineString'], layout: { visibility: 'none' }, paint: { 'line-color': '#b7c7a6', 'line-width': 1.5 } },
       { id: 'land-detail-labels', type: 'symbol', source: 'base', 'source-layer': 'land', minzoom: 11, filter: ['!=', ['geometry-type'], 'Polygon'], layout: { visibility: 'none', 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': 10, 'text-padding': 8 }, paint: { 'text-color': '#c3d6bc', 'text-halo-color': '#263b32', 'text-halo-width': 1.4 } },
-      { id: 'land-cover', type: 'fill', source: 'base', 'source-layer': 'land_cover', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': ['match', ['get', 'subtype'], 'tree', '#385740', 'shrub', '#405044', 'grass', '#3c513c', 'cropland', '#474c36', '#34493e'], 'fill-opacity': 0.43 } },
-      { id: 'land-use', type: 'fill', source: 'base', 'source-layer': 'land_use', filter: ['==', ['geometry-type'], 'Polygon'], layout: { visibility: 'none' }, paint: { 'fill-color': '#9aaf70', 'fill-opacity': 0.25 } },
-      { id: 'land-use-points', type: 'circle', source: 'base', 'source-layer': 'land_use', filter: ['==', ['geometry-type'], 'Point'], layout: { visibility: 'none' }, paint: { 'circle-color': '#b1c779', 'circle-radius': 3 } },
-      { id: 'land-use-lines', type: 'line', source: 'base', 'source-layer': 'land_use', filter: ['==', ['geometry-type'], 'LineString'], layout: { visibility: 'none' }, paint: { 'line-color': '#b1c779', 'line-width': 1.5 } },
-      { id: 'division-areas', type: 'fill', source: 'divisions', 'source-layer': 'division_area', layout: { visibility: 'none' }, paint: { 'fill-color': '#b3bee7', 'fill-opacity': 0.09 } },
+      { id: 'land-cover', type: 'fill', source: 'base', 'source-layer': 'land_cover', filter: landCoverFilter(), paint: { 'fill-color': landCoverColor(), 'fill-opacity': landCoverOpacity() } },
+      { id: 'land-use', type: 'fill', source: 'base', 'source-layer': 'land_use', filter: landUseLayerFilter('Polygon'), paint: { 'fill-color': landUseColor(), 'fill-opacity': landUseOpacity() } },
+      { id: 'land-use-points', type: 'circle', source: 'base', 'source-layer': 'land_use', filter: landUseLayerFilter('Point'), paint: { 'circle-color': landUseColor(), 'circle-radius': 3 } },
+      { id: 'land-use-lines', type: 'line', source: 'base', 'source-layer': 'land_use', filter: landUseLayerFilter('LineString'), paint: { 'line-color': landUseColor(), 'line-width': 1.5 } },
+      { id: 'division-areas', type: 'fill', source: 'divisions', 'source-layer': 'division_area', filter: divisionLayerFilter(), layout: { visibility: 'none' }, paint: { 'fill-color': '#b3bee7', 'fill-opacity': 0.09 } },
+      { id: 'division-focus', type: 'line', source: 'divisions', 'source-layer': 'division_area', filter: ['==', ['get', 'division_id'], ''], layout: { 'line-join': 'round' }, paint: { 'line-color': '#e7ef1d', 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 1.5, 14, 3], 'line-opacity': 0.95 } },
       { id: 'bathymetry', type: 'fill', source: 'base', 'source-layer': 'bathymetry', layout: { visibility: 'none' }, paint: { 'fill-color': ['interpolate', ['linear'], ['to-number', ['get', 'depth'], 0], 0, '#41748e', 500, '#315f80', 2000, '#234a70', 6000, '#173458'], 'fill-opacity': 0.5 } },
       { id: 'water-fill', type: 'fill', source: 'base', 'source-layer': 'water', filter: ['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get', 'subtype'], 'physical'], waterFilter()], paint: { 'fill-color': ['match', ['get', 'subtype'], 'ocean', water, 'river', '#276079', 'stream', '#32728a', 'canal', '#35738b', 'lake', '#2e647c', 'reservoir', '#376d83', '#30647a'], 'fill-opacity': 0.94 } },
       { id: 'water-lines', type: 'line', source: 'base', 'source-layer': 'water', filter: ['all', ['==', ['geometry-type'], 'LineString'], waterFilter()], paint: { 'line-color': colorExpression('water', 'subtype'), 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.8, 11, 1.6, 16, 3.2], 'line-opacity': 0.95 } },
       { id: 'water-points', type: 'circle', source: 'base', 'source-layer': 'water', filter: ['all', ['==', ['geometry-type'], 'Point'], waterFilter()], paint: { 'circle-color': '#74c9df', 'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 2, 16, 4], 'circle-stroke-color': '#143347', 'circle-stroke-width': 1 } },
       { id: 'water-body-labels', type: 'symbol', source: 'base', 'source-layer': 'water', minzoom: 9, filter: ['all', ['!=', ['geometry-type'], 'LineString'], waterFilter()], layout: { 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': 11, 'text-max-width': 12 }, paint: { 'text-color': '#a8d9e4', 'text-halo-color': '#183747', 'text-halo-width': 1.5 } },
       { id: 'waterway-labels', type: 'symbol', source: 'base', 'source-layer': 'water', minzoom: 11, filter: ['all', ['==', ['geometry-type'], 'LineString'], waterFilter()], layout: { 'symbol-placement': 'line', 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': 10, 'text-padding': 12 }, paint: { 'text-color': '#a8d9e4', 'text-halo-color': '#183747', 'text-halo-width': 1.5 } },
-      { id: 'division-boundaries', type: 'line', source: 'divisions', 'source-layer': 'division_boundary', paint: { 'line-color': '#71847a', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 2, 0.5, 12, 1.3] } },
+      { id: 'division-boundaries', type: 'line', source: 'divisions', 'source-layer': 'division_boundary', filter: divisionLayerFilter(), paint: { 'line-color': '#71847a', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 2, 0.5, 12, 1.3] } },
       { id: 'road-casing', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: roadFilter(), paint: { 'line-color': '#172729', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1, 12, 4, 17, 10], 'line-opacity': 0.86 } },
-      { id: 'roads', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: roadFilter(), paint: { 'line-color': colorExpression('roads'), 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 12, 2, 17, 6], 'line-opacity': 0.94 } },
+      { id: 'roads', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: roadFilter(), paint: { 'line-color': roadColor(), 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.7, 12, 2, 17, 6], 'line-opacity': 0.94 } },
       { id: 'ferries', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: ['==', ['get', 'subtype'], 'water'], paint: { 'line-color': '#9bcde0', 'line-width': 1.6, 'line-dasharray': [3, 3] } },
       { id: 'rail-casing', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: railFilter(), paint: { 'line-color': '#102125', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2, 17, 6] } },
       { id: 'rail', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: railFilter(), paint: { 'line-color': colorExpression('rail'), 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 17, 3], 'line-opacity': 0.96 } },
       { id: 'connectors', type: 'circle', source: 'transportation', 'source-layer': 'connector', minzoom: 15, layout: { visibility: 'none' }, paint: { 'circle-color': '#d9f09c', 'circle-radius': 2.2, 'circle-stroke-color': '#182b2d', 'circle-stroke-width': 1 } },
       { id: 'road-labels', type: 'symbol', source: 'transportation', 'source-layer': 'segment', filter: roadFilter(), minzoom: 12, layout: { 'symbol-placement': 'line', 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': 10, 'text-padding': 7 }, paint: { 'text-color': '#dce7d7', 'text-halo-color': '#203233', 'text-halo-width': 1.6 } },
       { id: 'building-footprints', type: 'fill', source: 'buildings', 'source-layer': 'building', filter: buildingFilter(), paint: { 'fill-color': buildingColor(), 'fill-opacity': ['case', ['==', ['get', 'is_underground'], true], 0.3, 0.84], 'fill-outline-color': '#263535' } },
-      { id: 'building-part-footprints', type: 'fill', source: 'buildings', 'source-layer': 'building_part', layout: { visibility: 'none' }, paint: { 'fill-color': '#b9d7c9', 'fill-opacity': 0.42, 'fill-outline-color': '#d8efdf' } },
+      { id: 'building-part-footprints', type: 'fill', source: 'buildings', 'source-layer': 'building_part', filter: lf['building-part-footprints'], layout: { visibility: 'none' }, paint: { 'fill-color': '#b9d7c9', 'fill-opacity': 0.42, 'fill-outline-color': '#d8efdf' } },
       { id: 'building-extrusions', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', filter: lf['building-extrusions'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(), 'fill-extrusion-height': buildingHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': 1 } },
       { id: 'building-part-extrusions', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building_part', filter: lf['building-part-extrusions'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(true), 'fill-extrusion-height': buildingHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': partOpacity() } },
       { id: 'building-shaped-walls', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', filter: lf['building-shaped-walls'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(), 'fill-extrusion-height': shapedWallHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': 1 } },
@@ -463,7 +725,8 @@ function buildStyle(release) {
       { id: 'places-fetch', type: 'circle', source: 'places', 'source-layer': 'place', layout: { visibility: 'none' }, paint: { 'circle-radius': 0, 'circle-opacity': 0 } },
       { id: 'places', type: 'circle', source: 'place-results', layout: { visibility: 'none' }, paint: { 'circle-color': placeColor(), 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 4, 18, 6], 'circle-stroke-color': '#112326', 'circle-stroke-width': 1.5 } },
       { id: 'addresses', type: 'circle', source: 'addresses', 'source-layer': 'address', minzoom: 15, layout: { visibility: 'none' }, paint: { 'circle-color': '#edb5bd', 'circle-radius': 2.6, 'circle-opacity': 0.78, 'circle-stroke-color': '#112326', 'circle-stroke-width': 0 } },
-      { id: 'division-labels', type: 'symbol', source: 'divisions', 'source-layer': 'division', layout: { 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 11, 12, 13], 'text-letter-spacing': 0.06 }, paint: { 'text-color': '#c4d5c9', 'text-halo-color': '#1b3030', 'text-halo-width': 1.7 } },
+      { id: 'division-outlines', type: 'line', source: 'divisions', 'source-layer': 'division_area', filter: divisionLayerFilter(['!=', ['get', 'class'], 'maritime']), layout: { visibility: 'none', 'line-join': 'round' }, paint: { 'line-color': divisionOutlineColor(), 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.8, 10, 1.4, 16, 2.2], 'line-opacity': 0.9 } },
+      { id: 'division-labels', type: 'symbol', source: 'divisions', 'source-layer': 'division', filter: divisionLayerFilter(), layout: { 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 11, 12, 13], 'text-letter-spacing': 0.06 }, paint: { 'text-color': '#c4d5c9', 'text-halo-color': '#1b3030', 'text-halo-width': 1.7 } },
       { id: 'place-labels', type: 'symbol', source: 'place-results', minzoom: 15, layout: { visibility: 'none', 'text-field': ['get', '__name'], 'text-font': FONT, 'text-size': 10, 'text-offset': [0, 1.1], 'text-max-width': 10 }, paint: { 'text-color': '#e8e7cf', 'text-halo-color': '#203030', 'text-halo-width': 1.4 } },
     ],
   };
@@ -480,13 +743,15 @@ function themedStyle(release) {
   const landHighlight = mixHex(p.cover, p.label, p.light ? .08 : .13);
   paint('background', { 'background-color': p.background });
   paint('land', { 'fill-color': p.land });
-  paint('land-cover', { 'fill-color': ['match', ['get', 'subtype'], 'tree', p.cover, 'shrub', mixHex(p.cover, p.land, .18), 'grass', landHighlight, 'cropland', mixHex(p.cover, p.land, .36), p.cover], 'fill-opacity': p.light ? .74 : .55 });
-  paint('land-use', { 'fill-color': p.cover, 'fill-opacity': p.light ? .48 : .34 });
+  paint('land-cover', { 'fill-color': landCoverColor(), 'fill-opacity': landCoverOpacity() });
+  paint('division-focus', { 'line-color': p.accent });
+  paint('division-outlines', { 'line-color': divisionOutlineColor() });
+  paint('land-use', { 'fill-color': landUseColor(), 'fill-opacity': landUseOpacity() });
   paint('land-points', { 'circle-color': p.accent, 'circle-stroke-color': p.land });
   paint('land-lines', { 'line-color': p.accent });
   paint('land-detail-labels', { 'text-color': p.label, 'text-halo-color': p.halo });
-  paint('land-use-points', { 'circle-color': landHighlight });
-  paint('land-use-lines', { 'line-color': landHighlight });
+  paint('land-use-points', { 'circle-color': landUseColor() });
+  paint('land-use-lines', { 'line-color': landUseColor() });
   paint('division-areas', { 'fill-color': p.accent, 'fill-opacity': p.light ? .12 : .10 });
   paint('bathymetry', { 'fill-color': ['interpolate', ['linear'], ['to-number', ['get', 'depth'], 0], 0, p.water, 500, mixHex(p.water, p.background, .15), 2000, mixHex(p.water, p.background, .32), 6000, mixHex(p.water, p.background, .52)] });
   paint('water-fill', { 'fill-color': ['match', ['get', 'subtype'], 'ocean', p.water, 'river', waterColor, 'stream', waterColor, 'canal', waterColor, 'lake', p.water, 'reservoir', p.water, p.water] });
@@ -495,7 +760,7 @@ function themedStyle(release) {
   for (const id of ['water-body-labels', 'waterway-labels']) paint(id, { 'text-color': p.label, 'text-halo-color': p.halo });
   paint('division-boundaries', { 'line-color': p.outline, 'line-opacity': p.light ? .8 : .7 });
   paint('road-casing', { 'line-color': p.roadEdge });
-  paint('roads', { 'line-color': category('roads') });
+  paint('roads', { 'line-color': roadColor() });
   paint('ferries', { 'line-color': p.accent });
   paint('rail-casing', { 'line-color': p.railEdge });
   paint('rail', { 'line-color': category('rail') });
@@ -558,15 +823,27 @@ function applyState() {
   map.setFilter('water-points', ['all', ['==', ['geometry-type'], 'Point'], water]);
   map.setFilter('water-body-labels', ['all', ['!=', ['geometry-type'], 'LineString'], water]);
   map.setFilter('waterway-labels', ['all', ['==', ['geometry-type'], 'LineString'], water]);
+  map.setFilter('land-cover', landCoverFilter());
+  map.setPaintProperty('land-cover', 'fill-opacity', landCoverOpacity());
+  map.setPaintProperty('roads', 'line-color', roadColor());
+  map.setFilter('division-areas', divisionLayerFilter());
+  map.setFilter('division-outlines', divisionLayerFilter(['!=', ['get', 'class'], 'maritime']));
+  map.setFilter('division-boundaries', divisionLayerFilter());
+  map.setFilter('division-labels', divisionLayerFilter());
+  updateFocusSource();
   setVisibility(['land-cover'], state.options.landCover);
+  for (const [id, geometry] of [['land-use', 'Polygon'], ['land-use-points', 'Point'], ['land-use-lines', 'LineString']]) map.setFilter(id, landUseLayerFilter(geometry));
+  map.setPaintProperty('land-use', 'fill-opacity', landUseOpacity());
   setVisibility(['land-use', 'land-use-points', 'land-use-lines'], state.options.landUse);
   setVisibility(['bathymetry'], state.options.bathymetry);
   setVisibility(['land-points', 'land-lines', 'land-detail-labels'], state.options.landPoints);
   setVisibility(['water-fill', 'water-lines', 'water-points'], state.options.water);
   setVisibility(['water-body-labels', 'waterway-labels'], state.options.water && state.options.waterLabels);
   setVisibility(['division-areas'], state.options.divisionAreas);
+  setVisibility(['division-outlines'], state.options.divisionOutlines);
   setVisibility(['division-boundaries'], state.options.divisionBoundaries);
-  setVisibility(['division-labels', 'road-labels'], state.options.divisionLabels);
+  setVisibility(['division-labels'], state.options.divisionLabels);
+  setVisibility(['road-labels'], state.options.roadLabels);
   setVisibility(['places-fetch', 'places'], state.options.places);
   setVisibility(['place-labels'], state.options.places && state.options.placeLabels);
   setVisibility(['addresses'], state.options.addresses);
@@ -639,8 +916,14 @@ function detailSectionsMarkup() {
   const refine = 'Refines the groups ticked in the left panel. The two filters are independent: Overture does not link a type to a group.';
   const buildings = `<section class="detail-section" data-detail="buildings" data-title="Buildings" hidden>
     <div class="detail-block"><h3>COLOUR</h3>
-      <select id="building-color" aria-label="Building colour"><option value="function">By function</option><option value="facade_color">Recorded facade colour</option><option value="facade_material">Facade material</option></select>
-      <p class="control-explainer compact">Function swatches in the left panel are also filters. Recorded colours and materials appear where the tile has them.</p></div>
+      <select id="building-color" aria-label="Building colour"><option value="function">By function</option><option value="facade_color">Recorded facade colour</option><option value="facade_material">Facade material</option><option value="height">Height</option><option value="roof_shape">Roof shape</option></select>
+      <p class="control-explainer compact">Function swatches in the left panel are also filters. Recorded colours, materials, heights and roof shapes appear where the tile has them.</p></div>
+    <div class="detail-block" id="building-legend-block" hidden><h3>LEGEND <span id="building-scope"></span></h3>
+      <div id="building-legend" class="landuse-breakdown"></div>
+      <p class="control-explainer compact" id="building-coverage"></p></div>
+    <div class="detail-block"><h3>MINIMUM HEIGHT <output id="building-min-value">Any</output></h3>
+      <input id="building-min-height" class="range-bare" type="range" min="0" max="${heightFilterSteps.length - 1}" step="1" value="0" aria-label="Minimum building height">
+      <p class="control-explainer compact">Hides lower buildings so towers stand out. Height is the recorded height, or floors at 3.2 m each. Buildings with neither are hidden while this is on. Detailed building parts are judged by their own height.</p></div>
     ${classFilterMarkup('buildings', 'BUILDING TYPE', refine)}
   </section>`;
   const water = `<section class="detail-section" data-detail="water" data-title="Water" hidden>
@@ -649,7 +932,47 @@ function detailSectionsMarkup() {
   const facilities = `<section class="detail-section" data-detail="facilities" data-title="Infrastructure" hidden>
     ${classFilterMarkup('facilities', 'INFRASTRUCTURE TYPE', refine + ' Nothing shows until a group is ticked.')}
   </section>`;
-  return buildings + water + facilities + placeControlsMarkup();
+  const groundTabs = [['use', 'Land use'], ['cover', 'Land cover'], ['regions', 'Regions']];
+  const ground = `<section class="detail-section" data-detail="ground" data-title="Land & regions" hidden>
+    <div class="ground-scope" id="ground-scope"></div>
+    <div class="ground-tabs" role="tablist" aria-label="Land and regions">${groundTabs.map(([id, label]) => `<button type="button" role="tab" data-ground-tab="${id}" aria-selected="${state.groundTab === id}">${label}</button>`).join('')}</div>
+    <div class="ground-pane" data-ground-pane="use" ${state.groundTab === 'use' ? '' : 'hidden'}>
+      <div class="detail-block"><h3>WHAT THE GROUND IS USED FOR <span id="landuse-scope"></span></h3>
+        <p class="control-explainer compact">Share of mapped land use in and around this view. Pick a row to show or hide it.</p>
+        <div id="landuse-breakdown" class="landuse-breakdown"></div></div>
+      <div class="detail-block"><h3>COLOUR STRENGTH</h3>
+        <label class="range-row" for="landuse-opacity"><span>Land use <output id="landuse-opacity-value">${Math.round(state.landUseOpacity * 100)}%</output></span><input id="landuse-opacity" type="range" min="0.15" max="0.95" step="0.05" value="${state.landUseOpacity}"></label>
+        <p class="control-explainer compact">Colours match the building function colours, so a school's ground and roof agree. A use is placed by its class, or by its subtype when Overture adds a class this app has not seen yet.</p></div>
+      ${classFilterMarkup('landuse', 'LAND USE CLASS', 'Narrows the uses ticked in the left panel. Classes are the detailed Overture values behind each use.')}
+    </div>
+    <div class="ground-pane" data-ground-pane="cover" ${state.groundTab === 'cover' ? '' : 'hidden'}>
+      <div class="detail-block"><h3>WHAT THE GROUND IS MADE OF <span id="landcover-scope"></span></h3>
+        <p class="control-explainer compact">Share of mapped surface cover in and around this view, from satellite-derived data. Pick a row to show or hide it.</p>
+        <div id="landcover-breakdown" class="landuse-breakdown"></div></div>
+      <div class="detail-block"><h3>COLOUR STRENGTH</h3>
+        <label class="range-row" for="landcover-opacity"><span>Land cover <output id="landcover-opacity-value">${Math.round(state.landCoverOpacity * 100)}%</output></span><input id="landcover-opacity" type="range" min="0.15" max="0.95" step="0.05" value="${state.landCoverOpacity}"></label>
+        <p class="control-explainer compact">Cover is drawn under land use. Cover says what the surface is (forest, grass, bare ground); use says what people do there (a park, a school, a quarry). Turn one off to read the other on its own.</p></div>
+    </div>
+    <div class="ground-pane" data-ground-pane="regions" ${state.groundTab === 'regions' ? '' : 'hidden'}>
+      <div class="detail-block"><h3>LEVELS <span data-detail-count="regions"></span></h3>
+        <p class="control-explainer compact">Which administrative levels the map outlines, shades and names.</p>
+        <div class="class-details-actions"><button type="button" data-division-all>All</button><button type="button" data-division-none>None</button></div>
+        <div class="item-grid" id="division-levels"></div></div>
+      <div class="detail-block"><h3>REGIONS IN VIEW <span id="region-count"></span></h3>
+        <p class="control-explainer compact">Pick a region to outline it and measure its land use and land cover on their own tabs.</p>
+        <input class="class-search" id="region-search" type="search" placeholder="Find a region…" autocomplete="off" aria-label="Search regions in view">
+        <div id="region-list" class="landuse-breakdown"></div></div>
+    </div>
+  </section>`;
+  const transportation = `<section class="detail-section" data-detail="transportation" data-title="Transportation" hidden>
+    <div class="detail-block"><h3>COLOUR ROADS BY</h3>
+      <select id="road-color" aria-label="Road colour">${roadModes.map(([id, label]) => `<option value="${id}" ${state.roadColor === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <p class="control-explainer compact">The class swatches in the left panel stay filters in every mode. Speed limit, surface and structure appear only where the map data records them.</p></div>
+    <div class="detail-block"><h3>LEGEND <span id="road-scope"></span></h3>
+      <div id="road-legend" class="landuse-breakdown"></div>
+      <p class="control-explainer compact" id="road-coverage"></p></div>
+  </section>`;
+  return buildings + ground + transportation + water + facilities + placeControlsMarkup();
 }
 
 function buildControls() {
@@ -660,6 +983,31 @@ function buildControls() {
     water: `<div class="card-options">${optionMarkup('water', 'Show water', true)}${optionMarkup('waterLabels', 'Waterway names', true)}${optionMarkup('waterIntermittent', 'Intermittent waterways', true)}</div>${detailLink('water', 'Filter by water class')}`,
   };
   const layerItems = (key, items) => `<div class="item-grid">${items.map(([value, label, color]) => `<label class="layer-item"><span class="swatch" style="background:${featureColor(color)}"></span><input type="checkbox" data-group="${key}" value="${value}" ${state.selected[key].has(value) ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>`;
+  const swatchItem = (attribute, id, label, color, checked) => `<label class="layer-item"><span class="swatch" data-swatch="${attribute}:${id}" style="background:${featureColor(color)}"></span><input type="checkbox" data-${attribute}="${id}" ${checked ? 'checked' : ''}><span>${label}</span></label>`;
+  const groundSection = (title, caption, body) => `<div class="ground-block"><div class="ground-head"><strong>${title}</strong><span>${caption}</span></div>${body}</div>`;
+  const groundCard = `
+    <section class="layer-card collapsed" data-card="ground">
+      <button class="layer-card-head" type="button" data-collapse="ground" aria-expanded="false">
+        <span class="layer-icon">▦</span>
+        <span class="layer-card-title">Land & regions<span class="layer-card-sub" style="display:block">Land use, land cover and administrative areas</span></span>
+        <span class="card-count" data-count="ground"></span><span class="card-chevron">⌄</span>
+      </button>
+      <div class="layer-card-body">
+        ${groundSection('LAND USE', 'What the ground is used for', `
+          <div class="card-options solo">${optionMarkup('landUse', 'Colour the ground by land use', true)}</div>
+          <div class="card-summary"><span>Select uses to display</span><span class="mini-actions"><button type="button" data-landuse-all>All</button><button type="button" data-landuse-none>None</button></span></div>
+          <div class="item-grid">${landUseFamilies.map(family => swatchItem('landuse', family.id, family.label, family.color, state.landUse.has(family.id))).join('')}</div>
+          <button type="button" class="detail-link" data-open-ground="use" aria-controls="detail-sidebar"><span>Breakdown & land use classes</span><span class="detail-link-count" data-detail-count="landuse"></span><span aria-hidden="true">→</span></button>`)}
+        ${groundSection('LAND COVER', 'What the ground is made of', `
+          <div class="card-options solo">${optionMarkup('landCover', 'Colour the ground by land cover', true)}</div>
+          <div class="card-summary"><span>Select covers to display</span><span class="mini-actions"><button type="button" data-landcover-all>All</button><button type="button" data-landcover-none>None</button></span></div>
+          <div class="item-grid">${landCoverItems.map(([id, label, color]) => swatchItem('landcover', id, label, color, state.landCover.has(id))).join('')}</div>
+          <button type="button" class="detail-link" data-open-ground="cover" aria-controls="detail-sidebar"><span>Cover breakdown</span><span aria-hidden="true">→</span></button>`)}
+        ${groundSection('REGIONS', 'Countries down to neighbourhoods', `
+          <div class="card-options">${optionMarkup('divisionOutlines', 'Region outlines (every region, coloured by level)', true)}${optionMarkup('divisionBoundaries', 'Boundaries', true)}${optionMarkup('divisionLabels', 'Names', true)}${optionMarkup('divisionAreas', 'Shade regions', true)}</div>
+          <button type="button" class="detail-link" data-open-ground="regions" aria-controls="detail-sidebar"><span>Levels & region scope</span><span class="detail-link-count" data-detail-count="regions"></span><span aria-hidden="true">→</span></button>`)}
+      </div>
+    </section>`;
   const html = Object.fromEntries(['buildings', 'water', 'facilities'].map(key => {
     const group = groups[key];
     return [key, `
@@ -687,7 +1035,8 @@ function buildControls() {
       <div class="transport-section"><div class="transport-heading"><strong>ROADWAYS</strong><span class="mini-actions"><button type="button" data-all="roads">All</button><button type="button" data-none="roads">None</button></span></div>${layerItems('roads', groups.roads.items)}</div>
       <div class="transport-section"><div class="transport-heading"><strong>RAILWAYS</strong><span class="mini-actions"><button type="button" data-subset-all="railway">All</button><button type="button" data-subset-none="railway">None</button></span></div>${layerItems('rail', railways)}</div>
       <div class="transport-section"><div class="transport-heading"><strong>TRANSIT LINES</strong><span class="mini-actions"><button type="button" data-subset-all="transit">All</button><button type="button" data-subset-none="transit">None</button></span></div>${layerItems('rail', transit)}</div>
-      <div class="transport-section"><div class="transport-heading"><strong>OTHER NETWORKS</strong></div><div class="card-options">${optionMarkup('ferries', 'Ferry routes', true)}${optionMarkup('connectors', 'Road connectors (zoom 15+)', true)}</div></div>
+      <div class="transport-section"><div class="transport-heading"><strong>OTHER NETWORKS</strong></div><div class="card-options">${optionMarkup('roadLabels', 'Road names', true)}${optionMarkup('ferries', 'Ferry routes', true)}${optionMarkup('connectors', 'Road connectors (zoom 15+)', true)}</div></div>
+      ${detailLink('transportation', 'Colour roads by speed, surface…')}
     </div>
   </section>`;
   const appearance = `<div class="appearance-tile-head"><span>MAP APPEARANCE</span><strong id="appearance-name">${mapThemes[state.mapTheme].name}</strong></div>
@@ -695,7 +1044,7 @@ function buildControls() {
       ${Object.entries(mapThemes).map(([id, theme]) => `<label class="appearance-chip" title="${theme.name} · ${theme.note}"><input type="radio" name="map-theme" value="${id}" data-map-theme data-theme-name="${theme.name}" aria-label="${theme.name}" ${state.mapTheme === id ? 'checked' : ''}><span class="appearance-preview" style="--preview-bg:${theme.preview[0]};--preview-land:${theme.preview[1]};--preview-accent:${theme.preview[2]}"><i></i><b></b><em></em></span></label>`).join('')}
     </div>`;
   document.getElementById('appearance-tile').innerHTML = appearance;
-  document.getElementById('layer-controls').innerHTML = `${html.buildings}${transportation}${html.water}${html.facilities}
+  document.getElementById('layer-controls').innerHTML = `${html.buildings}${groundCard}${transportation}${html.water}${html.facilities}
     <section class="layer-card places-entry" data-card="places">
       <button class="layer-card-head" type="button" data-open-places aria-controls="places-panel" aria-expanded="false">
         <span class="layer-icon">◉</span><span class="layer-card-title">Places discovery<span class="layer-card-sub">Find places and browse categories</span></span>
@@ -704,10 +1053,10 @@ function buildControls() {
     </section>
     <section class="layer-card collapsed" data-card="context">
       <button class="layer-card-head" type="button" data-collapse="context" aria-expanded="false">
-        <span class="layer-icon">◧</span><span class="layer-card-title">Context layers<span class="layer-card-sub" style="display:block">Land, bathymetry, divisions & addresses</span></span><span class="card-chevron">⌄</span>
+        <span class="layer-icon">◧</span><span class="layer-card-title">Context layers<span class="layer-card-sub" style="display:block">Land details, bathymetry & addresses</span></span><span class="card-chevron">⌄</span>
       </button>
       <div class="layer-card-body"><div class="card-options" style="margin-top:0;padding-top:0;border-top:0">
-        ${optionMarkup('landCover', 'Land cover')}${optionMarkup('landUse', 'Land use')}${optionMarkup('landPoints', 'Land details')}${optionMarkup('bathymetry', 'Bathymetry')}${optionMarkup('divisionAreas', 'Division areas')}${optionMarkup('divisionBoundaries', 'Boundaries')}${optionMarkup('divisionLabels', 'Map labels')}${optionMarkup('addresses', 'Addresses')}
+        ${optionMarkup('landPoints', 'Land details')}${optionMarkup('bathymetry', 'Bathymetry')}${optionMarkup('addresses', 'Addresses')}
       </div></div>
     </section>`;
   document.getElementById('detail-body').innerHTML = detailSectionsMarkup();
@@ -717,6 +1066,7 @@ function buildControls() {
 
 function updateDetailCounts() {
   const text = Object.fromEntries(Object.keys(classKinds).map(kind => [kind, classesAllSelected(kind) ? 'All types' : `${state.classSel[kind].size}/${classTotal(kind)}`]));
+  text.regions = state.divisionLevels.size === divisionLevels.length ? 'All levels' : `${state.divisionLevels.size}/${divisionLevels.length}`;
   document.querySelectorAll('[data-detail-count]').forEach(node => { node.textContent = text[node.dataset.detailCount] ?? ''; });
 }
 
@@ -726,6 +1076,8 @@ function updateCounts() {
     const count = document.querySelector(`[data-count="${key}"]`);
     if (count) count.textContent = `${state.selected[key].size}/${groups[key].items.length}`;
   }
+  const groundCount = document.querySelector('[data-count="ground"]');
+  if (groundCount) groundCount.textContent = `${[state.options.landUse, state.options.landCover, state.options.divisionOutlines || state.options.divisionBoundaries || state.options.divisionLabels || state.options.divisionAreas].filter(Boolean).length}/3`;
   const transportationCount = document.querySelector('[data-count="transportation"]');
   if (transportationCount) transportationCount.textContent = `${state.selected.roads.size + state.selected.rail.size}/${groups.roads.items.length + groups.rail.items.length}`;
 }
@@ -762,6 +1114,279 @@ function observeClasses(kind) {
   if (seen.size === before.size && [...seen].every(([value, count]) => before.get(value) === count)) return;
   state.classObserved[kind] = seen;
   renderClassList(kind);
+}
+
+// ---- Measuring what the loaded tiles contain ------------------------------------------------------
+// Everything below reads the features MapLibre already holds, so it costs no extra requests. Tiles clip a shape at
+// their edges, so the pieces of one shape add up to the whole; flat-earth areas and lengths are plenty accurate for a share.
+function groundRingArea(ring, scale) {
+  let sum = 0;
+  for (let index = 0, last = ring.length - 1; index < ring.length; last = index++) sum += (ring[last][0] + ring[index][0]) * (ring[last][1] - ring[index][1]);
+  return Math.abs(sum) / 2 * scale;
+}
+const polygonsOf = geometry => geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : [];
+function groundFeatureArea(geometry) {
+  const polygons = polygonsOf(geometry);
+  const first = polygons[0]?.[0]?.[0];
+  if (!first) return 0;
+  const scale = Math.cos(first[1] * Math.PI / 180);
+  return polygons.reduce((total, rings) => total + rings.reduce((sum, ring, index) => sum + (index ? -1 : 1) * groundRingArea(ring, scale), 0), 0);
+}
+function ringCentroid(geometry) {
+  const ring = polygonsOf(geometry)[0]?.[0];
+  if (!ring?.length) return null;
+  let x = 0, y = 0;
+  for (const point of ring) { x += point[0]; y += point[1]; }
+  return [x / ring.length, y / ring.length];
+}
+function insideRing(x, y, ring) {
+  let inside = false;
+  for (let index = 0, last = ring.length - 1; index < ring.length; last = index++) {
+    const [xi, yi] = ring[index], [xj, yj] = ring[last];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function insidePolygons(point, polygons) {
+  return polygons.some(([outer, ...holes]) => insideRing(point[0], point[1], outer) && !holes.some(hole => insideRing(point[0], point[1], hole)));
+}
+function polygonsBounds(polygons) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [outer] of polygons) for (const [x, y] of outer) { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); }
+  return [minX, minY, maxX, maxY];
+}
+function lineLengthKm(geometry) {
+  const lines = geometry?.type === 'LineString' ? [geometry.coordinates] : geometry?.type === 'MultiLineString' ? geometry.coordinates : [];
+  let total = 0;
+  for (const line of lines) for (let index = 1; index < line.length; index++) {
+    const dx = (line[index][0] - line[index - 1][0]) * Math.cos(line[index][1] * Math.PI / 180) * 111.32;
+    const dy = (line[index][1] - line[index - 1][1]) * 110.57;
+    total += Math.hypot(dx, dy);
+  }
+  return total;
+}
+const shareLabel = percent => percent >= 10 ? `${Math.round(percent)}%` : percent >= 1 ? `${percent.toFixed(1)}%` : '<1%';
+
+// Divisions in the loaded tiles, one entry per region with all its tile pieces.
+let loadedRegions = new Map();
+function collectRegions() {
+  const regions = new Map();
+  for (const feature of map.querySourceFeatures('divisions', { sourceLayer: 'division_area' })) {
+    const properties = feature.properties || {};
+    const polygons = polygonsOf(feature.geometry);
+    if (!properties.division_id || !polygons.length) continue;
+    let region = regions.get(properties.division_id);
+    if (!region) { region = { id: properties.division_id, name: properties['@name'] || '', subtype: properties.subtype, land: properties.class !== 'maritime', polygons: [] }; regions.set(region.id, region); }
+    region.polygons.push(...polygons);
+  }
+  return regions;
+}
+
+// Adds up land use or land cover by area, optionally only inside the focused region.
+function measureGround(layer, keyOf) {
+  const focus = state.regionFocus;
+  const totals = new Map();
+  let total = 0;
+  for (const feature of map.querySourceFeatures('base', { sourceLayer: layer })) {
+    const area = groundFeatureArea(feature.geometry);
+    if (area <= 0) continue;
+    if (focus) { const centre = ringCentroid(feature.geometry); if (!centre || !insidePolygons(centre, focus.polygons)) continue; }
+    const key = keyOf(feature.properties || {});
+    totals.set(key, (totals.get(key) || 0) + area);
+    total += area;
+  }
+  return { shares: new Map([...totals].map(([key, area]) => [key, area / total])) };
+}
+
+function observeGround() {
+  if (!map || !styleLoaded) return;
+  loadedRegions = collectRegions();
+  refreshRegionFocus();
+  const use = state.options.landUse ? measureGround('land_use', landUseFamilyOf) : { shares: new Map() };
+  const cover = state.options.landCover ? measureGround('land_cover', properties => properties.subtype || 'unknown') : { shares: new Map() };
+  state.landUseShare = use.shares; state.landCoverShare = cover.shares;
+  renderGround();
+}
+
+function shareRows(items, shares, selected, attribute, empty) {
+  const rows = items.filter(item => shares.has(item.id)).sort((a, b) => shares.get(b.id) - shares.get(a.id));
+  return rows.length ? rows.map(item => {
+    const percent = shares.get(item.id) * 100;
+    const color = featureColor(item.color);
+    return `<button type="button" class="landuse-row${selected.has(item.id) ? '' : ' off'}" data-${attribute}="${escapeHtml(item.id)}" aria-pressed="${selected.has(item.id)}">
+      <span class="swatch" style="background:${color}"></span><span class="landuse-name">${escapeHtml(item.label)}</span><span class="landuse-pct">${shareLabel(percent)}</span>
+      <span class="landuse-bar"><i style="width:${Math.max(2, percent).toFixed(1)}%;background:${color}"></i></span></button>`;
+  }).join('') : `<p class="directory-empty">${empty}</p>`;
+}
+
+function renderGround() {
+  if (!document.getElementById('ground-scope')) return;
+  const focus = state.regionFocus;
+  const level = focus && divisionLevels.find(item => item[0] === focus.subtype)?.[1];
+  document.getElementById('ground-scope').innerHTML = focus
+    ? `<span class="scope-label">SCOPE</span><span class="scope-name"><strong>${escapeHtml(focus.name || 'Region')}</strong>${level ? ` <small>${escapeHtml(level)}</small>` : ''}</span><button type="button" data-region-clear aria-label="Measure the whole view again">Whole view ×</button>`
+    : `<span class="scope-label">SCOPE</span><span class="scope-name">Whole view</span><span class="scope-hint">Pick a region to measure inside it</span>`;
+  const scopeText = focus ? 'in region' : 'by area';
+  const empty = null;
+  const coverItems = landCoverItems.map(([id, label, color]) => ({ id, label, color }));
+  const useItems = landUseFamilies.map(family => ({ id: family.id, label: family.label, color: family.color }));
+  const useHost = document.getElementById('landuse-breakdown'), coverHost = document.getElementById('landcover-breakdown');
+  if (useHost) useHost.innerHTML = shareRows(useItems, state.landUseShare, state.landUse, 'landuse-row', empty || (state.options.landUse ? 'No land use mapped here yet. Zoom in or pan to a built-up area.' : 'Turn on “Colour the ground by land use” in the left panel.'));
+  if (coverHost) coverHost.innerHTML = shareRows(coverItems, state.landCoverShare, state.landCover, 'landcover-row', empty || (state.options.landCover ? 'No land cover mapped here yet. Zoom in or pan.' : 'Turn on “Colour the ground by land cover” in the left panel.'));
+  for (const id of ['landuse-scope', 'landcover-scope']) { const node = document.getElementById(id); if (node) node.textContent = scopeText; }
+  // levels
+  const counts = new Map();
+  const bounds = map?.getBounds?.();
+  const inView = region => !bounds || (([minX, minY, maxX, maxY]) => maxX >= bounds.getWest() && minX <= bounds.getEast() && maxY >= bounds.getSouth() && minY <= bounds.getNorth())(polygonsBounds(region.polygons));
+  const visible = [...loadedRegions.values()].filter(region => region.land && inView(region));
+  for (const region of visible) counts.set(region.subtype, (counts.get(region.subtype) || 0) + 1);
+  const levelHost = document.getElementById('division-levels');
+  if (levelHost) levelHost.innerHTML = divisionLevels.map(([id, label]) => `<label class="layer-item"><span class="swatch" style="background:${featureColor(divisionLevelColor(id))}"></span><input type="checkbox" data-division-level="${id}" ${state.divisionLevels.has(id) ? 'checked' : ''}><span>${escapeHtml(label)}${counts.get(id) ? `<small>${counts.get(id)}</small>` : ''}</span></label>`).join('');
+  // region list
+  const rank = new Map(divisionLevels.map((level, index) => [level[0], index]));
+  const query = state.regionQuery.trim().toLowerCase();
+  const listed = visible.filter(region => region.name && state.divisionLevels.has(region.subtype) && (!query || region.name.toLowerCase().includes(query)))
+    .sort((a, b) => (rank.get(a.subtype) ?? 99) - (rank.get(b.subtype) ?? 99) || a.name.localeCompare(b.name));
+  const countNode = document.getElementById('region-count');
+  if (countNode) countNode.textContent = listed.length ? String(listed.length) : '';
+  const listHost = document.getElementById('region-list');
+  if (listHost) listHost.innerHTML = listed.length ? listed.slice(0, 60).map(region => {
+    const on = state.regionFocus?.id === region.id;
+    return `<button type="button" class="landuse-row region-row${on ? ' active' : ''}" data-region-focus="${escapeHtml(region.id)}" aria-pressed="${on}"><span class="landuse-name">${escapeHtml(region.name)}</span><span class="region-level">${escapeHtml(divisionLevels.find(item => item[0] === region.subtype)?.[1] || humanize(region.subtype))}</span></button>`;
+  }).join('') + (listed.length > 60 ? `<p class="directory-empty">Showing 60 of ${listed.length}. Search to narrow the list.</p>` : '') : `<p class="directory-empty">${query ? 'No regions match.' : 'No named regions at these levels in view. Zoom in or tick more levels.'}</p>`;
+  updateDetailCounts();
+}
+
+function setGroundTab(tab) {
+  state.groundTab = tab;
+  document.querySelectorAll('[data-ground-tab]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.groundTab === tab)));
+  document.querySelectorAll('[data-ground-pane]').forEach(pane => { pane.hidden = pane.dataset.groundPane !== tab; });
+}
+
+// The focused region keeps its own copy of the shape. Tiles drop small regions as you zoom out and pick them up again
+// as you zoom in, so looking the region up in the loaded tiles each time made the scope flicker or go stale.
+function updateFocusSource() {
+  // Outline the region straight from the vector tiles. Drawing the clipped pieces from querySourceFeatures put the tile seams on the map as straight lines.
+  if (map?.getLayer?.('division-focus')) map.setFilter('division-focus', ['==', ['get', 'division_id'], state.regionFocus?.id || '']);
+}
+// Keeps the best copy of the shape: a freshly loaded one replaces the saved one when it covers at least as much.
+function refreshRegionFocus() {
+  const focus = state.regionFocus;
+  const loaded = focus && loadedRegions.get(focus.id);
+  if (loaded && loaded.polygons.length >= focus.polygons.length) { focus.polygons = loaded.polygons; updateFocusSource(); }
+}
+// A scope only makes sense for the place you are looking at: drop it once the view has left the region.
+function validateRegionFocus() {
+  const focus = state.regionFocus;
+  if (!focus || !map) return;
+  const [minX, minY, maxX, maxY] = polygonsBounds(focus.polygons);
+  const view = map.getBounds();
+  if (maxX < view.getWest() || minX > view.getEast() || maxY < view.getSouth() || minY > view.getNorth()) clearRegionFocus();
+}
+function clearRegionFocus() {
+  if (!state.regionFocus) return;
+  state.regionFocus = null;
+  updateFocusSource();
+  renderGround();
+  observeGround();
+}
+
+function focusRegion(id) {
+  const region = loadedRegions.get(id);
+  if (!region || state.regionFocus?.id === id) { state.regionFocus = null; }
+  else {
+    state.regionFocus = { id, name: region.name, subtype: region.subtype, polygons: region.polygons };
+    const [minX, minY, maxX, maxY] = polygonsBounds(region.polygons);
+    if (Number.isFinite(minX) && maxX - minX > 0 && region.polygons.length) map.fitBounds([[minX, minY], [maxX, maxY]], { padding: 60, maxZoom: 15, duration: 700 });
+  }
+  updateFocusSource();
+  observeGround();
+}
+
+// ---- Road legend -------------------------------------------------------------------------------
+function roadLegendRows() {
+  if (state.roadColor === 'speed') return { key: properties => { const band = roadSpeedBand(properties); return band < 0 ? 'unknown' : String(band); }, rows: [...roadSpeedBands.map((band, index) => ({ id: String(index), label: roadSpeedLabel(band), color: band[1] })), { id: 'unknown', label: 'No limit recorded', color: NO_DATA_COLOR }], drivableOnly: true, noun: 'speed limit' };
+  if (state.roadColor === 'surface') return { key: roadSurfaceId, rows: [...roadSurfaceFamilies, { id: 'unknown', label: 'Not recorded', color: NO_DATA_COLOR }], noun: 'surface' };
+  if (state.roadColor === 'structure') return { key: roadStructureId, rows: roadStructures, noun: 'structure' };
+  return { key: properties => groups.roads.items.some(item => item[0] === properties.class) ? properties.class : 'unknown', rows: groups.roads.items.map(([id, label, color]) => ({ id, label, color })), noun: 'class' };
+}
+function observeRoads() {
+  if (!map || !styleLoaded) return;
+  const { key, rows, drivableOnly } = roadLegendRows();
+  const lengths = new Map();
+  let total = 0, known = 0;
+  for (const feature of map.querySourceFeatures('transportation', { sourceLayer: 'segment' })) {
+    const properties = feature.properties || {};
+    if (properties.subtype !== 'road' || !isSelectedCategory('roads', properties.class)) continue;
+    if (drivableOnly && !drivableClasses.includes(properties.class)) continue;
+    const length = lineLengthKm(feature.geometry);
+    if (!length) continue;
+    const id = key(properties);
+    lengths.set(id, (lengths.get(id) || 0) + length);
+    total += length;
+    if (id !== 'unknown') known += length;
+  }
+  roadLegendState = { mode: state.roadColor, lengths, total, known };
+  renderRoadLegend();
+}
+let roadLegendState = null;
+function renderRoadLegend() {
+  const host = document.getElementById('road-legend');
+  if (!host) return;
+  const legend = roadLegendRows();
+  const { lengths, total, known } = roadLegendState && roadLegendState.mode === state.roadColor ? roadLegendState : { lengths: new Map(), total: 0, known: 0 };
+  const rows = legend.rows;
+  host.innerHTML = total ? rows.filter(row => lengths.has(row.id)).sort((a, b) => lengths.get(b.id) - lengths.get(a.id)).map(row => {
+    const percent = lengths.get(row.id) / total * 100, color = featureColor(row.color);
+    return `<div class="landuse-row static"><span class="swatch" style="background:${color}"></span><span class="landuse-name">${escapeHtml(row.label)}</span><span class="landuse-pct">${shareLabel(percent)}</span><span class="landuse-bar"><i style="width:${Math.max(2, percent).toFixed(1)}%;background:${color}"></i></span></div>`;
+  }).join('') : '<p class="directory-empty">No roads of the ticked classes in view yet.</p>';
+  const scope = document.getElementById('road-scope'); if (scope) scope.textContent = total ? 'by length' : '';
+  const note = document.getElementById('road-coverage');
+  if (note) note.textContent = !total ? 'Move the map to measure the roads in view.' : state.roadColor === 'class' ? '' : `${legend.noun[0].toUpperCase()}${legend.noun.slice(1)} is recorded for ${Math.round(known / total * 100)}% of ${legend.drivableOnly ? 'drivable ' : ''}roads in view. Grey roads have no record, so treat them as unknown rather than slow.`;
+}
+
+// ---- Building legend ---------------------------------------------------------------------------
+let buildingLegendState = null;
+function observeBuildings() {
+  if (!map || !styleLoaded) return;
+  const mode = state.buildingColor;
+  if (mode !== 'height' && mode !== 'roof_shape') { buildingLegendState = null; renderBuildingLegend(); return; }
+  const counts = new Map(), seen = new Set();
+  let total = 0, known = 0;
+  for (const feature of map.querySourceFeatures('buildings', { sourceLayer: 'building' })) {
+    const properties = feature.properties || {};
+    if (properties.is_underground === true || properties.is_underground === 'true') continue;
+    if (properties.id) { if (seen.has(properties.id)) continue; seen.add(properties.id); }
+    if (!heightSelected(properties)) continue;
+    const id = mode === 'height' ? String(heightBandOf(properties)) : (properties.roof_shape || '-1');
+    counts.set(id, (counts.get(id) || 0) + 1);
+    total++;
+    if (id !== '-1') known++;
+  }
+  buildingLegendState = { mode, counts, total, known };
+  renderBuildingLegend();
+}
+function renderBuildingLegend() {
+  const block = document.getElementById('building-legend-block');
+  if (!block) return;
+  const mode = state.buildingColor;
+  block.hidden = mode !== 'height' && mode !== 'roof_shape';
+  if (block.hidden) return;
+  const live = buildingLegendState?.mode === mode ? buildingLegendState : null;
+  const rows = mode === 'height'
+    ? [...buildingHeightBands.map(([, color, label], index) => ({ id: String(index), label, color })), { id: '-1', label: 'No height or floors recorded', color: NO_DATA_COLOR }]
+    : [...roofShapes.map(([id, color]) => ({ id, label: humanize(id), color })), { id: '-1', label: 'No roof shape recorded', color: NO_DATA_COLOR }];
+  const host = document.getElementById('building-legend');
+  const counts = live?.counts || new Map(), total = live?.total || 0;
+  host.innerHTML = rows.filter(row => !live || counts.has(row.id)).map(row => {
+    const percent = total ? (counts.get(row.id) || 0) / total * 100 : 0, color = featureColor(row.color);
+    return `<div class="landuse-row static"><span class="swatch" style="background:${color}"></span><span class="landuse-name">${escapeHtml(row.label)}</span><span class="landuse-pct">${live ? shareLabel(percent) : ''}</span>${live ? `<span class="landuse-bar"><i style="width:${Math.max(2, percent).toFixed(1)}%;background:${color}"></i></span>` : ''}</div>`;
+  }).join('');
+  const scope = document.getElementById('building-scope'); if (scope) scope.textContent = total ? `${total.toLocaleString()} buildings` : '';
+  const note = document.getElementById('building-coverage');
+  if (note) note.textContent = !total ? 'Move the map to measure the buildings in view.' : mode === 'height'
+    ? `Height or floors are recorded for ${Math.round(live.known / total * 100)}% of buildings in view. Grey buildings have neither, so they are unknown rather than low.`
+    : `A roof shape is recorded for ${Math.round(live.known / total * 100)}% of buildings in view. Most recorded roofs are flat; grey means the map data does not say.`;
 }
 
 function parseCsv(text) {
@@ -1124,6 +1749,9 @@ function bindControls() {
     controls.querySelectorAll('[data-open-detail]').forEach(button => button.setAttribute('aria-expanded', String(button.dataset.openDetail === key)));
     if (key === 'places') void loadTaxonomy();
     if (classKinds[key]) observeClasses(key);
+    if (key === 'ground') { observeGround(); observeClasses('landuse'); }
+    if (key === 'transportation') observeRoads();
+    if (key === 'buildings') observeBuildings();
     if (key && focus) document.getElementById('close-detail').focus();
     setTimeout(() => map?.resize(), 260);
   };
@@ -1135,7 +1763,7 @@ function bindControls() {
   setDetail('', { focus: false });
   document.getElementById('close-detail').addEventListener('click', closeDetailPanel);
   detail.addEventListener('keydown', event => { if (event.key === 'Escape') closeDetailPanel(); });
-  document.addEventListener('ctos:idle', () => { if (classKinds[activeDetail]) observeClasses(activeDetail); });
+  document.addEventListener('ctos:idle', () => { validateRegionFocus(); if (classKinds[activeDetail]) observeClasses(activeDetail); if (activeDetail === 'ground') observeClasses('landuse'); if (activeDetail === 'ground') observeGround(); if (activeDetail === 'transportation') observeRoads(); if (activeDetail === 'buildings') observeBuildings(); });
   controls.addEventListener('change', event => {
     const input = event.target;
     if (input.dataset.mapTheme !== undefined) {
@@ -1143,7 +1771,13 @@ function bindControls() {
       document.getElementById('appearance-name').textContent = input.dataset.themeName;
       try { localStorage.setItem(MAP_THEME_KEY, state.mapTheme); } catch { /* private browsing */ }
       applyMapTheme();
-      controls.querySelectorAll('.layer-item .swatch').forEach(swatch => {
+      controls.querySelectorAll('[data-swatch]').forEach(swatch => {
+        const [kind, id] = swatch.dataset.swatch.split(':');
+        const entry = kind === 'landuse' ? landUseFamilyById[id] : { color: landCoverItems.find(item => item[0] === id)?.[2] };
+        if (entry.color) swatch.style.background = featureColor(entry.color);
+      });
+      renderGround(); renderRoadLegend(); renderBuildingLegend();
+      controls.querySelectorAll('.layer-item .swatch:not([data-swatch])').forEach(swatch => {
         const color = swatch.closest('.layer-item').querySelector('input[data-group]');
         const entry = groups[color.dataset.group].items.find(item => item[0] === color.value);
         swatch.style.background = featureColor(entry[2]);
@@ -1159,6 +1793,20 @@ function bindControls() {
       renderTaxonomy(); showPlacesForFilter(); return;
     }
     if (input.dataset.classSearch !== undefined) return;
+    if (input.dataset.landuse !== undefined) {
+      input.checked ? state.landUse.add(input.dataset.landuse) : state.landUse.delete(input.dataset.landuse);
+      applyState(); renderGround(); return;
+    }
+    if (input.dataset.landcover !== undefined) {
+      input.checked ? state.landCover.add(input.dataset.landcover) : state.landCover.delete(input.dataset.landcover);
+      applyState(); renderGround(); return;
+    }
+    if (input.dataset.divisionLevel !== undefined) {
+      input.checked ? state.divisionLevels.add(input.dataset.divisionLevel) : state.divisionLevels.delete(input.dataset.divisionLevel);
+      applyState(); renderGround(); return;
+    }
+    if (['landuse-opacity', 'landcover-opacity', 'building-min-height', 'region-search'].includes(input.id)) return;
+    if (input.id === 'road-color') { state.roadColor = input.value; applyState(); observeRoads(); return; }
     if (input.dataset.classViewOnly !== undefined) { state.classViewOnly[input.dataset.classViewOnly] = input.checked; renderClassList(input.dataset.classViewOnly); return; }
     if (input.dataset.classItem !== undefined) {
       input.checked ? state.classSel[input.dataset.classItem].add(input.value) : state.classSel[input.dataset.classItem].delete(input.value);
@@ -1168,6 +1816,7 @@ function bindControls() {
     if (input.id === 'building-color') {
       state.buildingColor = input.value;
       applyState();
+      observeBuildings();
       return;
     }
     if (input.dataset.group) {
@@ -1175,6 +1824,7 @@ function bindControls() {
       input.checked ? set.add(input.value) : set.delete(input.value);
     } else if (input.dataset.option) state.options[input.dataset.option] = input.checked;
     applyState();
+    if (['landUse', 'landCover'].includes(input.dataset.option)) observeGround();
   });
   controls.addEventListener('click', event => {
     if (event.target.closest('[data-open-places]')) { activeDetail === 'places' ? closeDetailPanel() : setDetail('places'); return; }
@@ -1200,6 +1850,30 @@ function bindControls() {
       return;
     }
     if (event.target.closest('[data-place-zoom]')) { map.easeTo({ zoom: 14.5, duration: 600 }); return; }
+    const groundTab = event.target.closest('[data-ground-tab]');
+    if (groundTab) { setGroundTab(groundTab.dataset.groundTab); return; }
+    const openGround = event.target.closest('[data-open-ground]');
+    if (openGround) { setGroundTab(openGround.dataset.openGround); setDetail('ground'); return; }
+    // The three ground families share one pattern: a Set in state, checkboxes in the left card, rows in the sidebar.
+    for (const [name, set, all] of [['landuse', 'landUse', landUseFamilies.map(family => family.id)], ['landcover', 'landCover', landCoverItems.map(item => item[0])], ['division', 'divisionLevels', divisionLevels.map(level => level[0])]]) {
+      const bulk = event.target.closest(`[data-${name}-all],[data-${name}-none]`);
+      if (bulk) {
+        state[set] = bulk.matches(`[data-${name}-all]`) ? new Set(all) : new Set();
+        controls.querySelectorAll(`input[data-${name === 'division' ? 'division-level' : name}]`).forEach(input => { input.checked = state[set].has(input.dataset[name === 'division' ? 'divisionLevel' : name]); });
+        applyState(); renderGround(); return;
+      }
+      const row = name === 'division' ? null : event.target.closest(`[data-${name}-row]`);
+      if (row) {
+        const id = row.dataset[`${name}Row`];
+        state[set].has(id) ? state[set].delete(id) : state[set].add(id);
+        const input = controls.querySelector(`input[data-${name}="${id}"]`);
+        if (input) input.checked = state[set].has(id);
+        applyState(); renderGround(); return;
+      }
+    }
+    const regionRow = event.target.closest('[data-region-focus]');
+    if (regionRow) { focusRegion(regionRow.dataset.regionFocus); return; }
+    if (event.target.closest('[data-region-clear]')) { clearRegionFocus(); return; }
     const classAction = event.target.closest('[data-class-all],[data-class-none]');
     if (classAction) {
       const kind = classAction.dataset.classAll ?? classAction.dataset.classNone;
@@ -1253,6 +1927,22 @@ function bindControls() {
     state.placeConfidence = Number(event.target.value);
     document.getElementById('place-confidence-value').textContent = state.placeConfidence ? `≥ ${state.placeConfidence.toFixed(1)}` : 'Any';
     state.placeConfidence ? showPlacesForFilter() : schedulePlaceUpdate();
+  });
+  document.getElementById('landcover-opacity').addEventListener('input', event => {
+    state.landCoverOpacity = Number(event.target.value);
+    document.getElementById('landcover-opacity-value').textContent = `${Math.round(state.landCoverOpacity * 100)}%`;
+    if (styleLoaded) map.setPaintProperty('land-cover', 'fill-opacity', landCoverOpacity());
+  });
+  document.getElementById('region-search').addEventListener('input', event => { state.regionQuery = event.target.value; renderGround(); });
+  document.getElementById('building-min-height').addEventListener('input', event => {
+    state.buildingMinHeight = heightFilterSteps[Number(event.target.value)] || 0;
+    document.getElementById('building-min-value').textContent = state.buildingMinHeight ? `${state.buildingMinHeight} m +` : 'Any';
+    applyState(); observeBuildings();
+  });
+  document.getElementById('landuse-opacity').addEventListener('input', event => {
+    state.landUseOpacity = Number(event.target.value);
+    document.getElementById('landuse-opacity-value').textContent = `${Math.round(state.landUseOpacity * 100)}%`;
+    if (styleLoaded) map.setPaintProperty('land-use', 'fill-opacity', landUseOpacity());
   });
   document.querySelectorAll('[data-class-search]').forEach(input => input.addEventListener('input', () => renderClassList(input.dataset.classSearch)));
   const sidebar = document.getElementById('sidebar');
@@ -1685,6 +2375,8 @@ function renderOtherInspector(type, properties, feature, parent, content) {
     const section = inspectorSection(content, type === 'bathymetry' ? 'Underwater terrain' : type === 'water' ? 'Water feature' : type === 'land_cover' ? 'Surface cover' : type === 'land_use' ? 'Land use' : 'Land & terrain');
     inspectorFact(section, 'Type', properties.subtype && humanize(properties.subtype));
     inspectorFact(section, 'Class', properties.class && humanize(properties.class));
+    if (type === 'land_use') inspectorFact(section, 'Shown as', landUseFamilyById[landUseFamilyOf(properties)].label);
+    if (type === 'land_cover') inspectorFact(section, 'Shown as', landCoverItems.find(item => item[0] === properties.subtype)?.[1]);
     inspectorFact(section, 'Depth', properties.depth !== undefined ? `${properties.depth} m` : null);
     inspectorFact(section, 'Elevation', properties.elevation !== undefined ? `${properties.elevation} m` : null);
     inspectorFact(section, 'Surface', properties.surface && humanize(properties.surface));
@@ -2289,6 +2981,7 @@ function roofSignature(geometry) {
 }
 
 function wallPaintHex(p, parent) {
+  if (state.buildingColor === 'height' || state.buildingColor === 'roof_shape') return formColor(p);
   if (state.buildingColor === 'facade_color' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.facade_color || '')) return recordedHexColor(p.facade_color);
   if (state.buildingColor === 'facade_material') { const found = facadeMaterials.find(item => item[0] === p.facade_material); if (found) return featureColor(found[1]); }
   return roofPaintHex(p, parent);
@@ -2364,6 +3057,7 @@ class ShapedRoofs {
       // A building id that appears as several different pieces was cut by a tile edge; leave it flat rather than mis-shape it.
       const parent = p.building_id ? parents.get(p.building_id) : p;
       if (!categorySelected(parent?.subtype || 'unknown', parent?.class || 'unknown')) continue;
+      if (!heightSelected(p)) continue;
       const cacheKey = `${p.id}|${roofSignature(pieceGeometry)}|${spec.shape}|${spec.rise}|${p.roof_direction}|${p.roof_orientation}`;
       let mesh = roofMeshCache.get(cacheKey);
       if (mesh === undefined) {
@@ -2705,7 +3399,7 @@ async function main() {
   };
   updateCoordinates();
   map.on('move', updateCoordinates);
-  map.on('moveend', () => { scheduleRoofUpdate(); schedulePlaceUpdate(); });
+  map.on('moveend', () => { scheduleRoofUpdate(); schedulePlaceUpdate(); validateRegionFocus(); });
   map.on('zoomend', schedulePlaceUpdate);
   map.on('sourcedata', event => {
     if (event.sourceId === 'buildings') scheduleRoofUpdate();
