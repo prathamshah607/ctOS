@@ -432,15 +432,19 @@ test('road details are read from the JSON text Overture stores on each segment',
   assert.equal(bands[band({ speed_limits: '[{"max_speed":{"unit":"km/h","value":130}}]' })][0], Infinity);
   assert.equal(band({}), -1);
   const surface = evaluate('roadSurfaceId');
-  assert.equal(surface({ road_surface: '[{"value":"asphalt"}]' }), 'paved');
+  assert.equal(surface({ road_surface: '[{"value":"paved"}]' }), 'paved');
   assert.equal(surface({ road_surface: '[{"value":"paving_stones"}]' }), 'stones');
   assert.equal(surface({ road_surface: '[{"value":"gravel"}]' }), 'unpaved');
+  assert.equal(surface({ road_surface: '[{"value":"metal"}]' }), 'other');
   assert.equal(surface({ road_surface: '[{"value":"never_seen"}]' }), 'other');
+  assert.equal(surface({ road_surface: '[{"value":"unknown"}]' }), 'unknown', 'Overture\'s own "unknown" is not a recorded surface');
   assert.equal(surface({}), 'unknown');
   const structure = evaluate('roadStructureId');
   assert.equal(structure({ road_flags: '[{"values":["is_bridge"]}]' }), 'bridge');
   assert.equal(structure({ road_flags: '[{"values":["is_indoor","is_tunnel"]}]' }), 'tunnel');
   assert.equal(structure({ subclass: 'link' }), 'ramp');
+  assert.equal(structure({ road_flags: '[{"values":["is_bridge","is_link"]}]' }), 'bridge', 'table order decides');
+  assert.equal(structure({ road_flags: '[{"values":["is_abandoned"]}]' }), 'ground');
   assert.equal(structure({}), 'ground');
 });
 

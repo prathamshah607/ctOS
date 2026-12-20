@@ -1,4 +1,6 @@
 {
+  "release": "2026-12-16.0",
+  "schemaVersion": "2.1.0",
   "roadClass": [
     "motorway",
     "primary",
@@ -18,6 +20,33 @@
     "bridleway",
     "unknown"
   ],
+  "roadSubclass": [
+    "link",
+    "sidewalk",
+    "crosswalk",
+    "parking_aisle",
+    "driveway",
+    "alley",
+    "cycle_crossing"
+  ],
+  "roadSurface": [
+    "unknown",
+    "paved",
+    "unpaved",
+    "gravel",
+    "dirt",
+    "paving_stones",
+    "metal"
+  ],
+  "roadFlag": [
+    "is_bridge",
+    "is_link",
+    "is_tunnel",
+    "is_under_construction",
+    "is_abandoned",
+    "is_covered",
+    "is_indoor"
+  ],
   "railClass": [
     "funicular",
     "light_rail",
@@ -27,6 +56,11 @@
     "subway",
     "tram",
     "unknown"
+  ],
+  "segmentSubtype": [
+    "rail",
+    "road",
+    "water"
   ],
   "buildingSubtype": [
     "agricultural",
@@ -145,6 +179,22 @@
     "stone",
     "timber_framing",
     "wood"
+  ],
+  "roofShape": [
+    "dome",
+    "flat",
+    "gabled",
+    "gambrel",
+    "half_hipped",
+    "hipped",
+    "mansard",
+    "onion",
+    "pyramidal",
+    "round",
+    "saltbox",
+    "sawtooth",
+    "skillion",
+    "spherical"
   ],
   "infrastructureSubtype": [
     "aerialway",
@@ -546,21 +596,14 @@
     "neighborhood",
     "microhood"
   ],
-  "roofShape": [
-    "dome",
-    "flat",
-    "gabled",
-    "gambrel",
-    "half_hipped",
-    "hipped",
-    "mansard",
-    "onion",
-    "pyramidal",
-    "round",
-    "saltbox",
-    "sawtooth",
-    "skillion",
-    "spherical"
+  "divisionAreaClass": [
+    "land",
+    "maritime"
+  ],
+  "placeOperatingStatus": [
+    "open",
+    "permanently_closed",
+    "temporarily_closed"
   ],
   "placeGroups": [
     {
@@ -617,5 +660,248 @@
     }
   ],
   "taxonomyRelease": "2026-10-21.0",
-  "taxonomyCount": 2302
+  "taxonomyCount": 2302,
+  "tileLayers": {
+    "base": {
+      "bathymetry": [
+        "cartography",
+        "depth",
+        "id",
+        "sources",
+        "version"
+      ],
+      "infrastructure": [
+        "@name",
+        "class",
+        "height",
+        "id",
+        "level",
+        "names",
+        "source_tags",
+        "sources",
+        "subtype",
+        "surface",
+        "version",
+        "wikidata"
+      ],
+      "land": [
+        "@name",
+        "class",
+        "elevation",
+        "id",
+        "level",
+        "names",
+        "source_tags",
+        "sources",
+        "subtype",
+        "surface",
+        "version",
+        "wikidata"
+      ],
+      "land_cover": [
+        "cartography",
+        "id",
+        "sources",
+        "subtype",
+        "version"
+      ],
+      "land_use": [
+        "@name",
+        "class",
+        "elevation",
+        "id",
+        "level",
+        "names",
+        "source_tags",
+        "sources",
+        "subtype",
+        "surface",
+        "version",
+        "wikidata"
+      ],
+      "water": [
+        "@name",
+        "class",
+        "id",
+        "is_intermittent",
+        "is_salt",
+        "level",
+        "names",
+        "source_tags",
+        "sources",
+        "subtype",
+        "version",
+        "wikidata"
+      ]
+    },
+    "buildings": {
+      "building": [
+        "@geometry_source",
+        "@height_source",
+        "@name",
+        "class",
+        "facade_color",
+        "facade_material",
+        "has_parts",
+        "height",
+        "id",
+        "is_underground",
+        "level",
+        "min_floor",
+        "min_height",
+        "names",
+        "num_floors",
+        "num_floors_underground",
+        "roof_color",
+        "roof_direction",
+        "roof_height",
+        "roof_material",
+        "roof_orientation",
+        "roof_shape",
+        "sources",
+        "subtype",
+        "version"
+      ],
+      "building_part": [
+        "@geometry_source",
+        "@height_source",
+        "@name",
+        "building_id",
+        "facade_color",
+        "facade_material",
+        "height",
+        "id",
+        "is_underground",
+        "level",
+        "min_floor",
+        "min_height",
+        "names",
+        "num_floors",
+        "num_floors_underground",
+        "roof_color",
+        "roof_direction",
+        "roof_height",
+        "roof_material",
+        "roof_orientation",
+        "roof_shape",
+        "sources",
+        "version"
+      ]
+    },
+    "transportation": {
+      "connector": [
+        "id",
+        "sources",
+        "version"
+      ],
+      "segment": [
+        "@name",
+        "access_restrictions",
+        "class",
+        "connectors",
+        "destinations",
+        "id",
+        "level_rules",
+        "names",
+        "prohibited_transitions",
+        "rail_flags",
+        "road_flags",
+        "road_surface",
+        "routes",
+        "sources",
+        "speed_limits",
+        "subclass",
+        "subclass_rules",
+        "subtype",
+        "version",
+        "width_rules"
+      ]
+    },
+    "divisions": {
+      "division": [
+        "@name",
+        "@prominence",
+        "admin_level",
+        "capital_division_ids",
+        "capital_of_divisions",
+        "cartography",
+        "class",
+        "country",
+        "hierarchies",
+        "id",
+        "local_type",
+        "names",
+        "norms",
+        "parent_division_id",
+        "population",
+        "region",
+        "sources",
+        "subtype",
+        "version",
+        "wikidata"
+      ],
+      "division_area": [
+        "@name",
+        "admin_level",
+        "class",
+        "country",
+        "division_id",
+        "id",
+        "is_land",
+        "is_territorial",
+        "names",
+        "region",
+        "sources",
+        "subtype",
+        "version"
+      ],
+      "division_boundary": [
+        "admin_level",
+        "class",
+        "country",
+        "division_ids",
+        "id",
+        "is_disputed",
+        "is_land",
+        "is_territorial",
+        "region",
+        "sources",
+        "subtype",
+        "version"
+      ]
+    },
+    "places": {
+      "place": [
+        "@name",
+        "addresses",
+        "basic_category",
+        "brand",
+        "confidence",
+        "emails",
+        "id",
+        "names",
+        "operating_status",
+        "phones",
+        "socials",
+        "sources",
+        "taxonomy",
+        "version",
+        "websites"
+      ]
+    },
+    "addresses": {
+      "address": [
+        "address_levels",
+        "country",
+        "id",
+        "number",
+        "postal_city",
+        "postcode",
+        "sources",
+        "street",
+        "unit",
+        "version"
+      ]
+    }
+  }
 }

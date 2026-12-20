@@ -33,10 +33,10 @@ test('meta CSP matches the CSP in _headers and stays strict', () => {
   assert.doesNotMatch(meta, /script-src[^;]*(unsafe-inline|unsafe-eval|\*)/);
 });
 
-test('vendored versions are recorded and fallback release is well formed', () => {
+test('vendored versions are recorded and the vetted release is well formed', () => {
   const versions = JSON.parse(read('vendor/versions.json'));
   assert.deepEqual(Object.keys(versions).sort(), ['earcut', 'maplibre-gl', 'pmtiles']);
-  assert.match(read('app.js'), /const FALLBACK_RELEASE = '\d{4}-\d{2}-\d{2}\.\d+'/);
+  assert.match(read('app.js'), /^const VETTED_RELEASE = '\d{4}-\d{2}-\d{2}\.\d+';$/m);
 });
 
 test('vendored MapLibre ships the worker file it loads at runtime', () => {

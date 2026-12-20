@@ -1,8 +1,9 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
 import { geocoder, normalizeQuery } from './geocoder.mjs';
 
-const FALLBACK_RELEASE = '2026-12-16.0';
-const RELEASE_CACHE_KEY = 'groundwork-overture-release';
+// Moved forward by scripts/update.mjs, and only after the weekly gates pass. See startRelease().
+const VETTED_RELEASE = '2026-12-16.0';
+const LEGACY_RELEASE_CACHE_KEY = 'groundwork-overture-release';
 const TILE_ROOT = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles';
 const GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
 const FONT = ['Noto Sans Regular'];
@@ -41,7 +42,9 @@ const placeGroups = [
   ['travel_and_transportation', 'Travel & transport', '#87c7f1'],
   ['uncategorized', 'Uncategorized', '#9baea6'],
 ];
-const waterClasses = ['basin', 'bay', 'blowhole', 'canal', 'cape', 'ditch', 'dock', 'drain', 'fairway', 'fish_pass', 'fishpond', 'geyser', 'hot_spring', 'lagoon', 'lake', 'moat', 'ocean', 'oxbow', 'pond', 'reflecting_pool', 'reservoir', 'river', 'salt_pond', 'sea', 'sewage', 'shoal', 'spring', 'strait', 'stream', 'swimming_pool', 'tidal_channel', 'wastewater', 'water', 'water_storage', 'waterfall'];
+// Overture's place operating_status values, in the order the status filter lists them.
+const placeStatuses = [['open', 'Operating'], ['temporarily_closed', 'Temporarily closed'], ['permanently_closed', 'Permanently closed']];
+const waterClasses = `basin bay blowhole canal cape ditch dock drain fairway fish_pass fishpond geyser hot_spring lagoon lake moat ocean oxbow pond reflecting_pool reservoir river salt_pond sea sewage shoal spring strait stream swimming_pool tidal_channel wastewater water water_storage waterfall`.split(' ');
 
 const cities = {
   'new-york': { name: 'New York', center: [-73.9857, 40.7484], zoom: 14.4 },
@@ -71,9 +74,12 @@ const groups = {
       ['motorway', 'Motorway', '#ffc46d'], ['trunk', 'Trunk', '#f4d285'],
       ['primary', 'Primary', '#f8e398'], ['secondary', 'Secondary', '#e5d9a3'],
       ['tertiary', 'Tertiary', '#becda4'], ['residential', 'Residential', '#aebfba'],
-      ['living_street', 'Living street', '#9cc6b1'], ['service', 'Service', '#879d99'],
-      ['footway', 'Footway', '#a9c8cf'], ['cycleway', 'Cycleway', '#83ccaa'],
-      ['path', 'Path / track', '#b0ac9d'], ['unknown', 'Other / unknown', '#7b8b87'],
+      ['living_street', 'Living street', '#9cc6b1'], ['unclassified', 'Unclassified', '#a3b5a2'],
+      ['service', 'Service', '#879d99'], ['pedestrian', 'Pedestrian street', '#b9c9d8'],
+      ['footway', 'Footway', '#a9c8cf'], ['steps', 'Steps', '#c2b6cf'],
+      ['cycleway', 'Cycleway', '#83ccaa'], ['bridleway', 'Bridleway', '#bfb08a'],
+      ['path', 'Path', '#b0ac9d'], ['track', 'Track', '#a8987c'],
+      ['unknown', 'Other / unknown', '#7b8b87'],
     ],
   },
   rail: {
@@ -114,9 +120,10 @@ const groups = {
   },
 };
 
-// Overture documents `class` as one flat list per layer, with no defined link to `subtype`. These flat lists are only
-// the offline fallback; overture-schema.json replaces them at startup.
-const facilityClassList = `aerialway_station airport airport_gate airstrip apron aqueduct artwork atm barrier bell_tower bench bicycle_parking bicycle_rental block boardwalk bollard border_control breakwater bridge bridge_support bump_gate bus_route bus_station bus_stop bus_trap cable cable_barrier cable_car cable_distribution camp_site cantilever catenary_mast cattle_grid chain chair_lift charging_station city_wall communication_line communication_pole communication_tower connection cooling covered crossing cycle_barrier dam defensive ditch diving drag_lift drain drinking_water entrance fence fire_hydrant fountain full-height_turnstile gasometer gate generator give_way gondola goods guard_rail hampshire_gate hedge height_restrictor heliostat helipad heliport hose information insulator international_airport j-bar jersey_barrier kerb kissing_gate launchpad lift_gate lighting lightning_protection magic_carpet manhole military_airport minaret minor_line mixed_lift mobile_phone_tower monitoring motorcycle_parking motorway_junction movable municipal_airport observation parking parking_entrance parking_space pedestrian_crossing picnic_table pier pipeline plant planter platform platter post_box power_line power_pole power_tower private_airport pylon quay radar railway_halt railway_station recycling regional_airport reservoir_covered retaining_wall roller_coaster rope_tow runway sally_port seaplane_airport sewer silo siren stile stop stop_position stopway storage_tank street_cabinet street_lamp substation subway_station swing_gate switch t-bar taxilane taxiway terminal toilets toll_booth traffic_signals transformer trestle utility_pole vending_machine viaduct viewpoint wall waste_basket waste_disposal watchtower water_tower weir zip_line`.split(' ');
+// Overture documents `class` as one flat list per layer, with no defined link to `subtype`. overture-schema.json
+// replaces these at startup; the copies here are the offline fallback, and scripts/update.mjs rewrites them (one
+// line each, keep that shape) whenever Overture's lists change. waterClasses and landUseClasses work the same way.
+const facilityClassList = `aerialway_station airport airport_gate airstrip apron aqueduct artwork atm barrier bell_tower bench bicycle_parking bicycle_rental block boardwalk bollard border_control breakwater bridge bridge_support bump_gate bus_route bus_station bus_stop bus_trap cable cable_barrier cable_car cable_distribution camp_site cantilever catenary_mast cattle_grid chain chair_lift charging_station city_wall communication_line communication_pole communication_tower connection cooling covered crossing cutline cycle_barrier dam defensive ditch diving drag_lift drain drinking_water entrance fence ferry_terminal fire_hydrant fountain full-height_turnstile gasometer gate generator give_way gondola goods guard_rail hampshire_gate handrail hedge height_restrictor heliostat helipad heliport hose information insulator international_airport j-bar jersey_barrier kerb kissing_gate launchpad lift_gate lighting lightning_protection magic_carpet manhole milestone military_airport minaret minor_line mixed_lift mobile_phone_tower monitoring motorcycle_parking motorway_junction movable municipal_airport observation parking parking_entrance parking_space pedestrian_crossing picnic_table pier pipeline plant planter platform platter portal post_box power_line power_pole power_tower private_airport pylon quay radar railway_halt railway_station recycling regional_airport reservoir_covered retaining_wall roller_coaster rope_tow runway sally_port seaplane_airport sewer silo siren stile stop stop_position stopway storage_tank street_cabinet street_lamp substation subway_station swing_gate switch t-bar taxilane taxiway terminal toilets toll_booth traffic_signals transformer trestle utility_pole vending_machine viaduct viewpoint wall waste_basket waste_disposal watchtower water_tower weir zip_line`.split(' ');
 
 const buildingClasses = `agricultural allotment_house apartments barn beach_hut boathouse bridge_structure bungalow bunker cabin carport cathedral chapel church civic college commercial cowshed detached digester dormitory dwelling_house factory farm farm_auxiliary fire_station garage garages ger glasshouse government grandstand greenhouse guardhouse hangar hospital hotel house houseboat hut industrial kindergarten kiosk library manufacture military monastery mosque office outbuilding parking pavilion post_office presbytery public religious residential retail roof school semi semidetached_house service shed shelter shrine silo slurry_tank sports_centre sports_hall stable stadium static_caravan stilt_house storage_tank sty supermarket synagogue temple terrace toilets train_station transformer_tower transportation trullo university warehouse wayside_shrine`.split(' ');
 
@@ -218,20 +225,36 @@ const roadSpeedBands = [
 ];
 const kmhToMph = kmh => Math.round(kmh / 1.609344);
 const roadSpeedLabel = band => Number.isFinite(band[0]) ? `Up to ${band[0]} km/h · ${kmhToMph(band[0])} mph` : `Over ${roadSpeedBands.at(-2)[0]} km/h · ${kmhToMph(roadSpeedBands.at(-2)[0])} mph`;
+// Every value in Overture's RoadSurface, RoadFlag, RoadSubclass, RoadClass and RailClass enums is placed in exactly one
+// of the lists below, or in the matching "ignored" list. tests/vocabulary.test.cjs fails, and the weekly refresh with
+// it, when Overture adds a value nobody has placed yet. A value the tables do not know still renders as "Other".
 const roadSurfaceFamilies = [
-  { id: 'paved', label: 'Paved', color: '#8cc1e8', values: 'paved asphalt concrete concrete_plates' },
-  { id: 'stones', label: 'Stone & setts', color: '#e3b97a', values: 'paving_stones cobblestone sett pebblestone' },
-  { id: 'unpaved', label: 'Unpaved', color: '#d98a5e', values: 'unpaved gravel fine_gravel compacted dirt earth ground sand' },
-  { id: 'other', label: 'Other surface', color: '#b79ad8', values: '' },
+  { id: 'paved', label: 'Paved', color: '#8cc1e8', values: 'paved' },
+  { id: 'stones', label: 'Paving stones', color: '#e3b97a', values: 'paving_stones' },
+  { id: 'unpaved', label: 'Unpaved', color: '#d98a5e', values: 'unpaved gravel dirt' },
+  { id: 'other', label: 'Other surface', color: '#b79ad8', values: 'metal' },
 ];
+// Overture writes `unknown` when the source names no surface: that counts as "not recorded", not as a surface.
+const roadSurfaceNotRecorded = ['unknown'];
 const roadStructures = [
-  { id: 'bridge', label: 'Bridge', color: '#f2b87e' },
-  { id: 'tunnel', label: 'Tunnel or covered', color: '#b79ad8' },
-  { id: 'ramp', label: 'Ramp or link', color: '#8cc1e8' },
+  { id: 'bridge', label: 'Bridge', color: '#f2b87e', flags: ['is_bridge'] },
+  { id: 'tunnel', label: 'Tunnel or covered', color: '#b79ad8', flags: ['is_tunnel', 'is_indoor', 'is_covered'] },
+  { id: 'ramp', label: 'Ramp or link', color: '#8cc1e8', flags: ['is_link'], subclasses: ['link'] },
   { id: 'ground', label: 'At ground level', color: '#8a9a96' },
 ];
+// Flags and subclasses that say nothing about whether a road is raised, sunken or a link.
+const roadFlagsIgnored = ['is_under_construction', 'is_abandoned'];
+const roadSubclassesIgnored = ['sidewalk', 'crosswalk', 'parking_aisle', 'driveway', 'alley', 'cycle_crossing'];
 const roadModes = [['class', 'Road class'], ['speed', 'Speed limit'], ['surface', 'Surface'], ['structure', 'Bridges & tunnels']];
+// The speed-limit legend measures only roads that cars use.
 const drivableClasses = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'living_street', 'unclassified', 'service'];
+const nonDrivableClasses = ['pedestrian', 'footway', 'steps', 'path', 'track', 'cycleway', 'bridleway', 'unknown'];
+// The Transportation card lists heavy rail under RAILWAYS and the rest under TRANSIT LINES. A rail class neither list
+// names yet goes to TRANSIT LINES.
+const railwayClasses = ['standard_gauge', 'narrow_gauge', 'unknown'];
+const transitRailClasses = ['subway', 'light_rail', 'tram', 'monorail', 'funicular'];
+// Overture segment subtypes and the map layers that draw them.
+const segmentSubtypeLayers = { road: ['roads', 'road-casing', 'road-labels'], rail: ['rail', 'rail-casing'], water: ['ferries'] };
 
 function jsonRules(value) {
   try { const rules = JSON.parse(value); return Array.isArray(rules) ? rules : []; } catch { return []; }
@@ -249,15 +272,14 @@ function roadSpeedBand(properties) {
 }
 function roadSurfaceId(properties) {
   const value = jsonRules(properties.road_surface)[0]?.value;
-  if (typeof value !== 'string' || !value) return 'unknown';
+  if (typeof value !== 'string' || !value || roadSurfaceNotRecorded.includes(value)) return 'unknown';
   return (roadSurfaceFamilies.find(family => words(family.values).includes(value)) || roadSurfaceFamilies.at(-1)).id;
 }
+// First match wins, in table order, so a bridge that is also a link counts as a bridge.
 function roadStructureId(properties) {
   const flags = String(properties.road_flags || '');
-  if (flags.includes('is_bridge')) return 'bridge';
-  if (['is_tunnel', 'is_indoor', 'is_covered'].some(flag => flags.includes(flag))) return 'tunnel';
-  if (flags.includes('is_link') || properties.subclass === 'link') return 'ramp';
-  return 'ground';
+  const hit = roadStructures.find(item => item.flags?.some(flag => flags.includes(flag)) || item.subclasses?.includes(properties.subclass));
+  return (hit || roadStructures.at(-1)).id;
 }
 // The text of the first `"value":` in a JSON-string property, or '' when there is none.
 function jsonFirstValue(property, quoted) {
@@ -281,16 +303,14 @@ function roadColor() {
       ...roadSpeedBands.slice(1).flatMap((band, index) => [roadSpeedBands[index][0] + 1, featureColor(band[1])])];
   }
   if (state.roadColor === 'surface') {
-    return ['match', jsonFirstValue('road_surface', true), '', unknown,
+    return ['match', jsonFirstValue('road_surface', true), ['', ...roadSurfaceNotRecorded], unknown,
       ...roadSurfaceFamilies.filter(family => family.values).flatMap(family => [words(family.values), featureColor(family.color)]),
       featureColor(roadSurfaceFamilies.at(-1).color)];
   }
   if (state.roadColor === 'structure') {
     const flags = ['coalesce', ['get', 'road_flags'], ''];
-    const color = id => featureColor(roadStructures.find(item => item.id === id).color);
-    return ['case', ['in', 'is_bridge', flags], color('bridge'),
-      ['any', ['in', 'is_tunnel', flags], ['in', 'is_indoor', flags], ['in', 'is_covered', flags]], color('tunnel'),
-      ['any', ['in', 'is_link', flags], ['==', ['get', 'subclass'], 'link']], color('ramp'), color('ground')];
+    const tests = item => [...(item.flags || []).map(flag => ['in', flag, flags]), ...(item.subclasses || []).map(value => ['==', ['get', 'subclass'], value])];
+    return ['case', ...roadStructures.slice(0, -1).flatMap(item => [['any', ...tests(item)], featureColor(item.color)]), featureColor(roadStructures.at(-1).color)];
   }
   return colorExpression('roads');
 }
@@ -480,6 +500,8 @@ function applyOvertureSchema(schema) {
   if (landUse) landUseClasses.splice(0, landUseClasses.length, ...landUse);
   const infrastructure = validValues(schema.infrastructureClass);
   if (infrastructure) facilityClassList.splice(0, facilityClassList.length, ...infrastructure);
+  const statuses = validValues(schema.placeOperatingStatus);
+  if (statuses) syncList(placeStatuses, statuses, value => [value, humanize(value)]);
   if (Array.isArray(schema.placeGroups)) {
     const rows = schema.placeGroups.filter(row => row && SCHEMA_VALUE.test(row.id) && typeof row.label === 'string');
     if (rows.length) syncList(placeGroups, rows.map(row => row.id), id => [id, rows.find(row => row.id === id).label.slice(0, 60), generatedColor(id)], entry => entry[0] === 'uncategorized');
@@ -882,7 +904,7 @@ function placeControlsMarkup() {
       </div>
       <div class="places-section"><h3>FIND IN CURRENT VIEW</h3>
         <div class="place-search-wrap"><label for="place-search">NAME, CATEGORY OR BRAND</label><input id="place-search" type="search" placeholder="Search visible places…" autocomplete="off"></div>
-        <div class="place-filter-row"><label for="place-status">Operating status</label><select id="place-status"><option value="">Any status</option><option value="open">Operating</option><option value="temporarily_closed">Temporarily closed</option><option value="permanently_closed">Permanently closed</option></select></div>
+        <div class="place-filter-row"><label for="place-status">Operating status</label><select id="place-status"><option value="">Any status</option>${placeStatuses.map(([value, label]) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`).join('')}</select></div>
         <div class="place-filter-row"><label for="place-confidence">Existence confidence <output id="place-confidence-value">Any</output></label><input id="place-confidence" type="range" min="0" max="1" step="0.1" value="0"></div>
       </div>
       <div class="places-section"><h3>CATEGORY FILTERS</h3>
@@ -1025,8 +1047,8 @@ function buildControls() {
       </div>
     </section>`];
   }));
-  const railways = groups.rail.items.filter(([value]) => ['standard_gauge', 'narrow_gauge', 'unknown'].includes(value));
-  const transit = groups.rail.items.filter(([value]) => !['standard_gauge', 'narrow_gauge', 'unknown'].includes(value));
+  const railways = groups.rail.items.filter(([value]) => railwayClasses.includes(value));
+  const transit = groups.rail.items.filter(([value]) => !railwayClasses.includes(value));
   const transportation = `<section class="layer-card collapsed" data-card="transportation">
     <button class="layer-card-head" type="button" data-collapse="transportation" aria-expanded="false">
       <span class="layer-icon">≋</span><span class="layer-card-title">Transportation<span class="layer-card-sub">Roads, railway, transit and ferry</span></span>
@@ -1920,7 +1942,7 @@ function bindControls() {
     const subsetAction = event.target.closest('[data-subset-all],[data-subset-none]');
     if (subsetAction) {
       const subset = subsetAction.dataset.subsetAll || subsetAction.dataset.subsetNone;
-      const values = subset === 'railway' ? ['standard_gauge', 'narrow_gauge', 'unknown'] : ['subway', 'light_rail', 'tram', 'monorail', 'funicular'];
+      const values = groups.rail.items.map(item => item[0]).filter(value => railwayClasses.includes(value) === (subset === 'railway'));
       values.forEach(value => subsetAction.dataset.subsetAll ? state.selected.rail.add(value) : state.selected.rail.delete(value));
       controls.querySelectorAll('input[data-group="rail"]').forEach(input => { input.checked = state.selected.rail.has(input.value); });
       applyState();
@@ -2456,7 +2478,9 @@ function roofPaintHex(properties, parent) {
 // ---------------------------------------------------------------------------
 const FLOOR_HEIGHT = 3.2;
 const DEFAULT_BUILDING_HEIGHT = 8;
+// Every Overture RoofShape is in one of these two lists (tested). Unmeshed shapes keep a flat top at full height.
 const ROOF_SHAPES = new Set(['pyramidal', 'skillion', 'gabled', 'hipped', 'half_hipped', 'gambrel', 'mansard', 'saltbox', 'dome', 'spherical', 'round', 'onion']);
+const UNMESHED_ROOF_SHAPES = ['flat', 'sawtooth'];
 const ROOF_MIN_ZOOM = 15;
 const ROOF_VERTEX_BUDGET = 600000;
 const ROOF_MAX_RING_POINTS = 200;
@@ -3149,39 +3173,49 @@ function updateRoofs() {
   if (shapedRoofLayer) shapedRoofLayer.rebuild([...buildings, ...parts], parents);
 }
 
-function cachedRelease() {
+// The app always starts on VETTED_RELEASE, the release this build was tested against. Visitors never follow Overture's
+// newest release on their own, because that would bypass the weekly gates. The one exception is when Overture has
+// deleted the vetted release's tiles (it keeps about three releases). A map error then checks for that, and only then
+// switches to the current release. The switch is remembered only until a newer build ships its own vetted release.
+const RELEASE_PATTERN = /^\d{4}-\d{2}-\d{2}\.\d+$/;
+const RELEASE_OVERRIDE_KEY = 'ctos-release-override';
+function startRelease() {
   try {
-    const release = localStorage.getItem(RELEASE_CACHE_KEY);
-    if (/^\d{4}-\d{2}-\d{2}\.\d+$/.test(release || '')) return release;
-  } catch (error) { console.warn('Release cache unavailable:', error); }
-  return FALLBACK_RELEASE;
+    localStorage.removeItem(LEGACY_RELEASE_CACHE_KEY);
+    const saved = JSON.parse(localStorage.getItem(RELEASE_OVERRIDE_KEY) || 'null');
+    if (saved?.vetted === VETTED_RELEASE && RELEASE_PATTERN.test(saved.release || '')) return saved.release;
+    localStorage.removeItem(RELEASE_OVERRIDE_KEY);
+  } catch (error) { console.warn('Release override unavailable:', error); }
+  return VETTED_RELEASE;
 }
 
 async function fetchLatestRelease(timeout = 5500) {
   const response = await fetch('https://stac.overturemaps.org/catalog.json', { credentials: 'omit', signal: AbortSignal.timeout(timeout) });
   if (!response.ok) throw new Error('STAC unavailable');
   const catalog = await response.json();
-  if (!/^\d{4}-\d{2}-\d{2}\.\d+$/.test(catalog?.latest || '')) throw new Error('Unexpected STAC release');
-  try { localStorage.setItem(RELEASE_CACHE_KEY, catalog.latest); }
-  catch (error) { console.warn('Release cache unavailable:', error); }
+  if (!RELEASE_PATTERN.test(catalog?.latest || '')) throw new Error('Unexpected STAC release');
   return catalog.latest;
 }
 
-async function refreshRelease() {
-  try { await fetchLatestRelease(); }
-  catch (error) { console.warn('Could not check the latest Overture release:', error); }
+// true when the release's tiles exist, false when Overture has removed them; throws when the network cannot tell.
+async function releaseHasTiles(release) {
+  const response = await fetch(`${TILE_ROOT}/${release}/base.pmtiles`, { headers: { Range: 'bytes=0-0' }, credentials: 'omit', signal: AbortSignal.timeout(4000) });
+  await response.body?.cancel();
+  if (response.ok) return true;
+  if (response.status === 403 || response.status === 404) return false;
+  throw new Error(`Tile probe returned HTTP ${response.status}`);
 }
 
-// Startup never waits on the network for the release: the app starts on the remembered one (kept current weekly by
-// scripts/update.mjs and refreshed in the background after each load). Only if a map error happens does it check
-// whether Overture retired that release, and if so reloads once on the current one.
 const RELEASE_RECOVERY_KEY = 'ctos-release-recovery';
 async function recoverRelease() {
   try {
     if (sessionStorage.getItem(RELEASE_RECOVERY_KEY)) return;
     sessionStorage.setItem(RELEASE_RECOVERY_KEY, '1');
+    if (await releaseHasTiles(activeRelease)) return; // the release is fine; the error was a network or tile problem
     const latest = await fetchLatestRelease(4000);
-    if (latest !== activeRelease) location.reload();
+    if (latest === activeRelease || !(await releaseHasTiles(latest))) return;
+    localStorage.setItem(RELEASE_OVERRIDE_KEY, JSON.stringify({ vetted: VETTED_RELEASE, release: latest }));
+    location.reload();
   } catch (error) { console.warn('Release recovery unavailable:', error); }
 }
 
@@ -3392,7 +3426,7 @@ async function main() {
   await loadOvertureSchema();
   buildControls(); bindControls(); renderTaxonomy();
   if (!globalThis.pmtiles?.Protocol) { setStatus('PMTiles library could not load. Check your connection.'); return; }
-  const release = cachedRelease();
+  const release = startRelease();
   activeRelease = release;
   const releaseDate = document.getElementById('release-date');
   const releaseDay = release.slice(0, 10);
@@ -3427,7 +3461,7 @@ async function main() {
     schedulePlaceUpdate();
   });
   map.once('render', () => setStatus('', false));
-  map.once('load', () => { setStatus('', false); void refreshRelease(); });
+  map.once('load', () => setStatus('', false));
   setTimeout(() => { if (!hadTileError && map?.getLayer('roads')) setStatus('', false); }, 12000);
   map.on('error', event => {
     console.error('Map error:', event.error);

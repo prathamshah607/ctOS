@@ -1,75 +1,197 @@
 name: Weekly refresh
-# Refreshes the Overture release, taxonomy, schema vocabulary, vendored libraries and SRI hashes, then commits
-# straight to master, but only after every gate below passes. If any gate fails nothing is pushed and an issue is opened.
+# Moves the app to Overture's newest release and refreshes the taxonomy, schema vocabulary, fallback lists, vendored
+# libraries and SRI hashes, then commits straight to master, but only after every gate passes.
+#
+#   refresh  (read-only token) runs scripts/update.mjs and the gates, and hands the result on as a patch
+#   publish  (write token)     applies that patch to the exact commit that was tested and pushes it; it runs none of
+#                              the downloaded code
+#   report   (issues token)    opens or updates a "Weekly refresh failed" issue, and closes it after a good run
+#
+# A failure anywhere fails the run and pushes nothing. Visitors keep the release in VETTED_RELEASE, because the app
+# never follows Overture's newest release on its own. When Overture adds a value that a hand-written table in app.js
+# does not place yet, tests/vocabulary.test.cjs fails and names the table. Fix it locally, run
+# `node scripts/update.mjs && node --test tests/*.test.cjs`, then commit.
 # Roll back a bad refresh with: git revert <commit>
 on:
   schedule:
     - cron: '17 5 * * 1'
   workflow_dispatch:
-permissions:
-  contents: write
-  issues: write
+    inputs:
+      dry_run:
+        description: Run every gate but push nothing
+        type: boolean
+        default: false
+permissions: {}
 concurrency:
   group: weekly-update
   cancel-in-progress: false
+defaults:
+  run:
+    # An explicit `shell: bash` runs with -eo pipefail, so `cmd | tee` fails when cmd fails.
+    shell: bash
+env:
+  # Outside the checkout, so writing it never shows up as a changed file to Gate 1.
+  REFRESH_LOG: ${{ github.workspace }}/../refresh-log.md
+
 jobs:
-  update:
+  refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+      base: ${{ steps.base.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      - name: Record the commit under test
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Refresh from Overture
-        id: update
+        timeout-minutes: 8
+        run: |
+          { echo '### Refresh'; echo '```'; } >> "$REFRESH_LOG"
+          node scripts/update.mjs 2>&1 | tee "$RUNNER_TEMP/changes.txt" | tee -a "$REFRESH_LOG"
+          echo '```' >> "$REFRESH_LOG"
+      - name: Detect changes
+        id: diff
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then echo "changed=false" >> "$GITHUB_OUTPUT"; echo "Nothing to update." | tee -a "$REFRESH_LOG"
+          else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Gate 1 - only the files and lines the refresh may write changed
+        if: steps.diff.outputs.changed == 'true'
+        run: bash scripts/check-refresh-scope.sh 2>&1 | tee -a "$REFRESH_LOG"
+      - name: Gate 2 - unit, security and vocabulary tests
+        if: steps.diff.outputs.changed == 'true'
         timeout-minutes: 5
         run: |
-          node scripts/update.mjs | tee "$RUNNER_TEMP/changes.txt"
-          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Gate 1 - only expected files changed
-        if: steps.update.outputs.changed == 'true'
+          { echo '### Tests'; echo '```'; } >> "$REFRESH_LOG"
+          status=0
+          node --test --test-reporter=spec tests/*.test.cjs > "$RUNNER_TEMP/tests.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/tests.txt"
+          # Passing tests are left out of the log, so the issue shows only what to fix.
+          grep -vE '^\s*(✔|ℹ)' "$RUNNER_TEMP/tests.txt" >> "$REFRESH_LOG" || true
+          echo '```' >> "$REFRESH_LOG"
+          exit "$status"
+      - name: Gate 3 - browser smoke test, with the new release's tiles
+        if: steps.diff.outputs.changed == 'true'
+        timeout-minutes: 5
+        run: node scripts/smoke.mjs --tiles 2>&1 | tee -a "$REFRESH_LOG"
+      - name: Gate 4 - the refresh is complete (a second run changes nothing)
+        if: steps.diff.outputs.changed == 'true'
+        timeout-minutes: 8
         run: |
-          allowed='^(vendor/.*|index\.html|app\.js|taxonomy\.csv|overture-schema\.json|README\.md)$'
-          bad=$( { git diff --name-only; git ls-files --others --exclude-standard; } | grep -v -E "$allowed" || true)
-          if [ -n "$bad" ]; then echo "Unexpected files changed:"; echo "$bad"; exit 1; fi
-          # app.js may change only on the FALLBACK_RELEASE line
-          if git diff --quiet app.js; then exit 0; fi
-          extra=$(git diff -U0 app.js | grep -E '^[+-][^+-]' | grep -v 'FALLBACK_RELEASE' || true)
-          if [ -n "$extra" ]; then echo "app.js changed beyond FALLBACK_RELEASE:"; echo "$extra"; exit 1; fi
-      - name: Gate 2 - unit and security tests
-        if: steps.update.outputs.changed == 'true'
-        timeout-minutes: 5
-        run: node --test tests/*.test.cjs
-      - name: Gate 3 - browser smoke test
-        if: steps.update.outputs.changed == 'true'
-        timeout-minutes: 5
-        run: node scripts/smoke.mjs
+          if ! node scripts/update.mjs --check > "$RUNNER_TEMP/recheck.txt" 2>&1; then
+            echo "A second refresh still wants changes, so the first was incomplete or Overture moved mid-run:" | tee -a "$REFRESH_LOG"
+            tee -a "$REFRESH_LOG" < "$RUNNER_TEMP/recheck.txt"; exit 1
+          fi
+      - name: Package the refresh
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/refresh"
+          git add -A
+          git diff --cached --binary > "$RUNNER_TEMP/refresh/refresh.patch"
+          cp "$RUNNER_TEMP/changes.txt" "$RUNNER_TEMP/refresh/changes.txt"
+          git diff --cached --stat | tee -a "$REFRESH_LOG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.diff.outputs.changed == 'true'
+        with:
+          name: refresh
+          path: ${{ runner.temp }}/refresh
+          if-no-files-found: error
+          retention-days: 14
+      - name: Summarise
+        if: always()
+        run: |
+          [ -f "$REFRESH_LOG" ] || echo "The run stopped before the refresh started." > "$REFRESH_LOG"
+          cut -c1-400 "$REFRESH_LOG" | head -c 60000 >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/log" && cp "$REFRESH_LOG" "$RUNNER_TEMP/log/refresh-log.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: refresh-log
+          path: ${{ runner.temp }}/log
+          retention-days: 14
+
+  publish:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # The exact commit the gates ran on, so nothing untested is pushed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.refresh.outputs.base }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: refresh
+          path: ${{ runner.temp }}/refresh
+      - name: Apply the tested patch
+        run: |
+          # Keep the gate from the tested commit: a patch that edited the gate must not get to judge itself.
+          cp scripts/check-refresh-scope.sh "$RUNNER_TEMP/check-refresh-scope.sh"
+          git apply --check --binary "$RUNNER_TEMP/refresh/refresh.patch"
+          git apply --binary "$RUNNER_TEMP/refresh/refresh.patch"
+          bash "$RUNNER_TEMP/check-refresh-scope.sh"
       - name: Commit and push to master
-        if: steps.update.outputs.changed == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          { echo "Weekly refresh of Overture data and vendored libraries"; echo; cat "$RUNNER_TEMP/changes.txt" | cut -c1-300 | head -40; echo; echo "Gated by: file allowlist, unit/security tests, browser smoke test."; } > "$RUNNER_TEMP/msg.txt"
+          { echo "Weekly refresh of Overture data and vendored libraries"; echo; cut -c1-300 "$RUNNER_TEMP/refresh/changes.txt" | head -40; echo;
+            echo "Gated by: file and line scope, unit/security/vocabulary tests, browser smoke test with the new tiles, refresh completeness."; } > "$RUNNER_TEMP/msg.txt"
           git commit -F "$RUNNER_TEMP/msg.txt"
-          for attempt in 1 2 3; do
-            if git push origin HEAD:master; then exit 0; fi
-            echo "Push rejected (attempt $attempt); rebasing and re-testing"
-            git pull --rebase origin master
-            node --test tests/*.test.cjs
-            sleep $((attempt * 5))
-          done
-          echo "Could not push after 3 attempts"; exit 1
-      - name: Open an issue if the refresh failed
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
+          # A plain push is rejected if master moved since the tested commit; that fails the run rather than
+          # shipping a combination nobody tested. Re-run the workflow to refresh on top of the new master.
+          if ! git push origin "HEAD:refs/heads/master"; then
+            echo "::error title=master moved during the refresh::Nothing was pushed. Re-run the workflow to refresh on top of the new master."
+            exit 1
+          fi
+
+  report:
+    needs: [refresh, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Weekly refresh failed
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      FAILED: ${{ needs.refresh.result != 'success' || (needs.publish.result != 'success' && needs.publish.result != 'skipped') }}
+      DRY_RUN: ${{ inputs.dry_run == true }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.FAILED == 'true'
+        continue-on-error: true
+        with:
+          name: refresh-log
+          path: ${{ runner.temp }}/log
+      - name: Open or update the failure issue
+        if: env.FAILED == 'true' && env.DRY_RUN != 'true'
         run: |
-          title="Weekly refresh failed"
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
-          if [ -n "$existing" ]; then gh issue comment "$existing" --body "Failed again: $url"
-          else gh issue create --title "$title" --body "Nothing was pushed. Open the run to see which gate failed: $url"; fi
+          {
+            echo "Nothing was pushed. Visitors keep the current vetted release."
+            echo "Refresh: \`${{ needs.refresh.result }}\`, publish: \`${{ needs.publish.result }}\`. Run: $RUN_URL"
+            echo
+            if [ -f "$RUNNER_TEMP/log/refresh-log.md" ]; then cut -c1-400 "$RUNNER_TEMP/log/refresh-log.md" | tail -n 150 | head -c 50000; fi
+          } > "$RUNNER_TEMP/body.md"
+          existing=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ -n "$existing" ]; then gh issue comment "$existing" --body-file "$RUNNER_TEMP/body.md"
+          else gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"; fi
+      - name: Close the failure issue after a good run
+        if: env.FAILED != 'true' && env.DRY_RUN != 'true'
+        run: |
+          existing=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ -n "$existing" ]; then gh issue close "$existing" --comment "Fixed: this run passed every gate. $RUN_URL"; fi
