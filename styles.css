@@ -416,7 +416,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .detail-block .class-search{margin:4px 0 10px}
 .detail-block .item-grid{grid-template-columns:1fr 1fr}
 .detail-block .class-details-actions{margin:0 0 6px}
-.detail-block .layer-item small{margin-left:5px;color:#e7ef1d;font-size:9px}
+.detail-block .layer-item small,#division-levels .layer-item small{margin-left:5px;color:#e7ef1d;font-size:9px}
 .detail-block .layer-item span:last-child{overflow-wrap:anywhere}
 .detail-link{display:flex;align-items:center;gap:8px;width:100%;margin-top:11px;padding:9px 10px;background:#161616;border:1px solid #666;color:#eee;font-size:10px;text-align:left}
 .detail-link:hover,.detail-link[aria-expanded="true"]{border-color:#e7ef1d}
@@ -498,3 +498,4 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .region-level{color:#999;font-size:9px}
 .range-bare{width:100%;accent-color:#e7ef1d;margin:2px 0 8px}
 .detail-block h3 output{color:#e7ef1d;font-weight:500}
+.card-options.top{margin-top:0;padding-top:0;border-top:0}

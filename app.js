@@ -375,7 +375,7 @@ function classSelected(kind, value) {
 
 const state = {
   mapTheme: savedMapTheme(),
-  selected: Object.fromEntries(Object.entries(groups).map(([key, group]) => [key, new Set(key === 'facilities' ? [] : group.items.map(item => item[0]))])),
+  selected: Object.fromEntries(Object.entries(groups).map(([key, group]) => [key, new Set(group.items.map(item => item[0]))])),
   classSel: Object.fromEntries(Object.keys(classKinds).map(kind => [kind, allClassSelection(kind)])),
   classObserved: { buildings: new Map(), water: new Map(), facilities: new Map(), landuse: new Map() },
   classViewOnly: { buildings: true, water: true, facilities: true, landuse: true },
@@ -388,10 +388,10 @@ const state = {
   divisionLevels: new Set(divisionLevels.map(level => level[0])),
   regionFocus: null,
   regionQuery: '',
-  groundTab: 'use',
+  topoTab: 'cover',
   roadColor: 'class',
   buildingMinHeight: 0,
-  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: true, roadLabels: true, divisionOutlines: false, bathymetry: false, landPoints: false, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: false, connectors: false, ferries: true, buildingParts: false, roofDetails: true },
+  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: true, roadLabels: true, divisionOutlines: true, bathymetry: true, landPoints: true, divisionAreas: true, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: true, connectors: true, ferries: true, buildingParts: true, roofDetails: true },
   placeCategories: new Set(),
   placeGroup: '',
   placeQuery: '',
@@ -486,7 +486,7 @@ function applyOvertureSchema(schema) {
   }
   if (Number.isInteger(schema.taxonomyCount) && schema.taxonomyCount > 0) taxonomyCount = schema.taxonomyCount;
 
-  for (const [key, group] of Object.entries(groups)) state.selected[key] = new Set(key === 'facilities' ? [] : group.items.map(entry => entry[0]));
+  for (const [key, group] of Object.entries(groups)) state.selected[key] = new Set(group.items.map(entry => entry[0]));
   for (const kind of Object.keys(classKinds)) state.classSel[kind] = allClassSelection(kind);
   state.landCover = new Set(landCoverItems.map(entry => entry[0]));
   state.divisionLevels = new Set(divisionLevels.map(level => level[0]));
@@ -926,26 +926,33 @@ function detailSectionsMarkup() {
       <p class="control-explainer compact">Hides lower buildings so towers stand out. Height is the recorded height, or floors at 3.2 m each. Buildings with neither are hidden while this is on. Detailed building parts are judged by their own height.</p></div>
     ${classFilterMarkup('buildings', 'BUILDING TYPE', refine)}
   </section>`;
-  const water = `<section class="detail-section" data-detail="water" data-title="Water" hidden>
-    ${classFilterMarkup('water', 'WATER CLASS', refine)}
-  </section>`;
   const facilities = `<section class="detail-section" data-detail="facilities" data-title="Infrastructure" hidden>
     ${classFilterMarkup('facilities', 'INFRASTRUCTURE TYPE', refine + ' Nothing shows until a group is ticked.')}
   </section>`;
-  const groundTabs = [['use', 'Land use'], ['cover', 'Land cover'], ['regions', 'Regions']];
-  const ground = `<section class="detail-section" data-detail="ground" data-title="Land & regions" hidden>
-    <div class="ground-scope" id="ground-scope"></div>
-    <div class="ground-tabs" role="tablist" aria-label="Land and regions">${groundTabs.map(([id, label]) => `<button type="button" role="tab" data-ground-tab="${id}" aria-selected="${state.groundTab === id}">${label}</button>`).join('')}</div>
-    <div class="ground-pane" data-ground-pane="use" ${state.groundTab === 'use' ? '' : 'hidden'}>
-      <div class="detail-block"><h3>WHAT THE GROUND IS USED FOR <span id="landuse-scope"></span></h3>
-        <p class="control-explainer compact">Share of mapped land use in and around this view. Pick a row to show or hide it.</p>
-        <div id="landuse-breakdown" class="landuse-breakdown"></div></div>
-      <div class="detail-block"><h3>COLOUR STRENGTH</h3>
-        <label class="range-row" for="landuse-opacity"><span>Land use <output id="landuse-opacity-value">${Math.round(state.landUseOpacity * 100)}%</output></span><input id="landuse-opacity" type="range" min="0.15" max="0.95" step="0.05" value="${state.landUseOpacity}"></label>
-        <p class="control-explainer compact">Colours match the building function colours, so a school's ground and roof agree. A use is placed by its class, or by its subtype when Overture adds a class this app has not seen yet.</p></div>
-      ${classFilterMarkup('landuse', 'LAND USE CLASS', 'Narrows the uses ticked in the left panel. Classes are the detailed Overture values behind each use.')}
-    </div>
-    <div class="ground-pane" data-ground-pane="cover" ${state.groundTab === 'cover' ? '' : 'hidden'}>
+  const scope = '<div class="ground-scope" data-ground-scope></div>';
+  const topoTabs = [['cover', 'Land cover'], ['water', 'Water']];
+  const landuse = `<section class="detail-section" data-detail="landuse" data-title="Land use" hidden>
+    ${scope}
+    <div class="detail-block"><h3>WHAT THE GROUND IS USED FOR <span id="landuse-scope"></span></h3>
+      <p class="control-explainer compact">Share of mapped land use in and around this view. Pick a row to show or hide it.</p>
+      <div id="landuse-breakdown" class="landuse-breakdown"></div></div>
+    <div class="detail-block"><h3>COLOUR STRENGTH</h3>
+      <label class="range-row" for="landuse-opacity"><span>Land use <output id="landuse-opacity-value">${Math.round(state.landUseOpacity * 100)}%</output></span><input id="landuse-opacity" type="range" min="0.15" max="0.95" step="0.05" value="${state.landUseOpacity}"></label>
+      <p class="control-explainer compact">Colours match the building function colours, so a school's ground and roof agree. A use is placed by its class, or by its subtype when Overture adds a class this app has not seen yet.</p></div>
+    ${classFilterMarkup('landuse', 'LAND USE CLASS', 'Narrows the uses ticked in the left panel. Classes are the detailed Overture values behind each use.')}
+  </section>`;
+  const regions = `<section class="detail-section" data-detail="regions" data-title="Regions" hidden>
+    <div class="detail-block"><h3>SHOW</h3>
+      <div class="card-options top">${optionMarkup('divisionBoundaries', 'Boundaries', true)}${optionMarkup('divisionLabels', 'Names', true)}${optionMarkup('divisionAreas', 'Shade regions', true)}${optionMarkup('divisionOutlines', 'Region outlines (every region of the selected levels)', true)}</div></div>
+    <div class="detail-block"><h3>REGIONS IN VIEW <span id="region-count"></span></h3>
+      <p class="control-explainer compact">Pick a region to outline it and measure its land use and land cover in their own panels. Pick it again to measure the whole view.</p>
+      <input class="class-search" id="region-search" type="search" placeholder="Find a region…" autocomplete="off" aria-label="Search regions in view">
+      <div id="region-list" class="landuse-breakdown"></div></div>
+  </section>`;
+  const topography = `<section class="detail-section" data-detail="context" data-title="Topography" hidden>
+    <div class="ground-tabs" role="tablist" aria-label="Topography">${topoTabs.map(([id, label]) => `<button type="button" role="tab" data-topo-tab="${id}" aria-selected="${state.topoTab === id}">${label}</button>`).join('')}</div>
+    <div class="ground-pane" data-topo-pane="cover" ${state.topoTab === 'cover' ? '' : 'hidden'}>
+      ${scope}
       <div class="detail-block"><h3>WHAT THE GROUND IS MADE OF <span id="landcover-scope"></span></h3>
         <p class="control-explainer compact">Share of mapped surface cover in and around this view, from satellite-derived data. Pick a row to show or hide it.</p>
         <div id="landcover-breakdown" class="landuse-breakdown"></div></div>
@@ -953,16 +960,8 @@ function detailSectionsMarkup() {
         <label class="range-row" for="landcover-opacity"><span>Land cover <output id="landcover-opacity-value">${Math.round(state.landCoverOpacity * 100)}%</output></span><input id="landcover-opacity" type="range" min="0.15" max="0.95" step="0.05" value="${state.landCoverOpacity}"></label>
         <p class="control-explainer compact">Cover is drawn under land use. Cover says what the surface is (forest, grass, bare ground); use says what people do there (a park, a school, a quarry). Turn one off to read the other on its own.</p></div>
     </div>
-    <div class="ground-pane" data-ground-pane="regions" ${state.groundTab === 'regions' ? '' : 'hidden'}>
-      <div class="detail-block"><h3>LEVELS <span data-detail-count="regions"></span></h3>
-        <p class="control-explainer compact">Which administrative levels the map outlines, shades and names.</p>
-        <div class="class-details-actions"><button type="button" data-division-all>All</button><button type="button" data-division-none>None</button></div>
-        <div class="item-grid" id="division-levels"></div>
-        <div class="card-options">${optionMarkup('divisionOutlines', 'Region outlines (every region of the selected levels)', true)}</div></div>
-      <div class="detail-block"><h3>REGIONS IN VIEW <span id="region-count"></span></h3>
-        <p class="control-explainer compact">Pick a region to outline it and measure its land use and land cover on their own tabs.</p>
-        <input class="class-search" id="region-search" type="search" placeholder="Find a region…" autocomplete="off" aria-label="Search regions in view">
-        <div id="region-list" class="landuse-breakdown"></div></div>
+    <div class="ground-pane" data-topo-pane="water" ${state.topoTab === 'water' ? '' : 'hidden'}>
+      ${classFilterMarkup('water', 'WATER CLASS', refine)}
     </div>
   </section>`;
   const transportation = `<section class="detail-section" data-detail="transportation" data-title="Transportation" hidden>
@@ -973,7 +972,7 @@ function detailSectionsMarkup() {
       <div id="road-legend" class="landuse-breakdown"></div>
       <p class="control-explainer compact" id="road-coverage"></p></div>
   </section>`;
-  return buildings + ground + transportation + water + facilities + placeControlsMarkup();
+  return buildings + landuse + regions + transportation + topography + facilities + placeControlsMarkup();
 }
 
 function buildControls() {
@@ -981,35 +980,36 @@ function buildControls() {
   const extras = {
     buildings: `<div class="card-options">${optionMarkup('buildingParts', 'Show detailed parts in 2D', true)}${optionMarkup('roofDetails', 'Show shaped roofs in 3D', true)}</div>${detailLink('buildings', 'Colour & building types')}`,
     facilities: detailLink('facilities', 'Filter by type (benches, ATMs…)'),
-    water: `<div class="card-options">${optionMarkup('water', 'Show water', true)}${optionMarkup('waterLabels', 'Waterway names', true)}${optionMarkup('waterIntermittent', 'Intermittent waterways', true)}</div>${detailLink('water', 'Filter by water class')}`,
   };
   const layerItems = (key, items) => `<div class="item-grid">${items.map(([value, label, color]) => `<label class="layer-item"><span class="swatch" style="background:${featureColor(color)}"></span><input type="checkbox" data-group="${key}" value="${value}" ${state.selected[key].has(value) ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>`;
   const swatchItem = (attribute, id, label, color, checked) => `<label class="layer-item"><span class="swatch" data-swatch="${attribute}:${id}" style="background:${featureColor(color)}"></span><input type="checkbox" data-${attribute}="${id}" ${checked ? 'checked' : ''}><span>${label}</span></label>`;
   const groundSection = (title, caption, body) => `<div class="ground-block"><div class="ground-head"><strong>${title}</strong><span>${caption}</span></div>${body}</div>`;
-  const groundCard = `
-    <section class="layer-card collapsed" data-card="ground">
-      <button class="layer-card-head" type="button" data-collapse="ground" aria-expanded="false">
+  const landUseCard = `
+    <section class="layer-card collapsed" data-card="landuse">
+      <button class="layer-card-head" type="button" data-collapse="landuse" aria-expanded="false">
         <span class="layer-icon">▦</span>
-        <span class="layer-card-title">Land & regions<span class="layer-card-sub" style="display:block">Land use, land cover and administrative areas</span></span>
-        <span class="card-count" data-count="ground"></span><span class="card-chevron">⌄</span>
+        <span class="layer-card-title">Land use<span class="layer-card-sub" style="display:block">What the ground is used for</span></span>
+        <span class="card-count" data-count="landuse"></span><span class="card-chevron">⌄</span>
       </button>
       <div class="layer-card-body">
-        ${groundSection('LAND USE', 'What the ground is used for', `
-          <div class="card-options solo">${optionMarkup('landUse', 'Colour the ground by land use', true)}</div>
-          <div class="card-summary"><span>Select uses to display</span><span class="mini-actions"><button type="button" data-landuse-all>All</button><button type="button" data-landuse-none>None</button></span></div>
-          <div class="item-grid">${landUseFamilies.map(family => swatchItem('landuse', family.id, family.label, family.color, state.landUse.has(family.id))).join('')}</div>
-          <button type="button" class="detail-link" data-open-ground="use" aria-controls="detail-sidebar"><span>Breakdown & land use classes</span><span class="detail-link-count" data-detail-count="landuse"></span><span aria-hidden="true">→</span></button>`)}
-        ${groundSection('LAND COVER', 'What the ground is made of', `
-          <div class="card-options solo">${optionMarkup('landCover', 'Colour the ground by land cover', true)}</div>
-          <div class="card-summary"><span>Select covers to display</span><span class="mini-actions"><button type="button" data-landcover-all>All</button><button type="button" data-landcover-none>None</button></span></div>
-          <div class="item-grid">${landCoverItems.map(([id, label, color]) => swatchItem('landcover', id, label, color, state.landCover.has(id))).join('')}</div>
-          <button type="button" class="detail-link" data-open-ground="cover" aria-controls="detail-sidebar"><span>Cover breakdown</span><span aria-hidden="true">→</span></button>`)}
-        ${groundSection('REGIONS', 'Countries down to neighbourhoods', `
-          <div class="card-options">${optionMarkup('divisionBoundaries', 'Boundaries', true)}${optionMarkup('divisionLabels', 'Names', true)}${optionMarkup('divisionAreas', 'Shade regions', true)}</div>
-          <button type="button" class="detail-link" data-open-ground="regions" aria-controls="detail-sidebar"><span>Levels & region scope</span><span class="detail-link-count" data-detail-count="regions"></span><span aria-hidden="true">→</span></button>`)}
-      </div>
+        <div class="card-options solo">${optionMarkup('landUse', 'Colour the ground by land use', true)}</div>
+        <div class="card-summary"><span>Select uses to display</span><span class="mini-actions"><button type="button" data-landuse-all>All</button><button type="button" data-landuse-none>None</button></span></div>
+        <div class="item-grid">${landUseFamilies.map(family => swatchItem('landuse', family.id, family.label, family.color, state.landUse.has(family.id))).join('')}</div>
+        <button type="button" class="detail-link" data-open-detail="landuse" aria-controls="detail-sidebar"><span>Breakdown & land use classes</span><span class="detail-link-count" data-detail-count="landuse"></span><span aria-hidden="true">→</span></button></div>
     </section>`;
-  const html = Object.fromEntries(['buildings', 'water', 'facilities'].map(key => {
+  const regionsCard = `
+    <section class="layer-card collapsed" data-card="regions">
+      <button class="layer-card-head" type="button" data-collapse="regions" aria-expanded="false">
+        <span class="layer-icon">◍</span>
+        <span class="layer-card-title">Regions<span class="layer-card-sub" style="display:block">Countries down to neighbourhoods</span></span>
+        <span class="card-count" data-count="regions"></span><span class="card-chevron">⌄</span>
+      </button>
+      <div class="layer-card-body">
+        <div class="card-summary"><span>Levels the map outlines, shades and names</span><span class="mini-actions"><button type="button" data-division-all>All</button><button type="button" data-division-none>None</button></span></div>
+        <div class="item-grid" id="division-levels"></div>
+        <button type="button" class="detail-link" data-open-detail="regions" aria-controls="detail-sidebar"><span>Display & regions in view</span><span class="detail-link-count" data-detail-count="regions"></span><span aria-hidden="true">→</span></button></div>
+    </section>`;
+  const html = Object.fromEntries(['buildings', 'facilities'].map(key => {
     const group = groups[key];
     return [key, `
     <section class="layer-card collapsed" data-card="${key}">
@@ -1045,7 +1045,7 @@ function buildControls() {
       ${Object.entries(mapThemes).map(([id, theme]) => `<label class="appearance-chip" title="${theme.name} · ${theme.note}"><input type="radio" name="map-theme" value="${id}" data-map-theme data-theme-name="${theme.name}" aria-label="${theme.name}" ${state.mapTheme === id ? 'checked' : ''}><span class="appearance-preview" style="--preview-bg:${theme.preview[0]};--preview-land:${theme.preview[1]};--preview-accent:${theme.preview[2]}"><i></i><b></b><em></em></span></label>`).join('')}
     </div>`;
   document.getElementById('appearance-tile').innerHTML = appearance;
-  document.getElementById('layer-controls').innerHTML = `${html.buildings}${groundCard}${transportation}${html.water}${html.facilities}
+  document.getElementById('layer-controls').innerHTML = `${html.buildings}${landUseCard}${regionsCard}${transportation}${html.facilities}
     <section class="layer-card places-entry" data-card="places">
       <button class="layer-card-head" type="button" data-open-places aria-controls="places-panel" aria-expanded="false">
         <span class="layer-icon">◉</span><span class="layer-card-title">Places discovery<span class="layer-card-sub">Find places and browse categories</span></span>
@@ -1054,13 +1054,23 @@ function buildControls() {
     </section>
     <section class="layer-card collapsed" data-card="context">
       <button class="layer-card-head" type="button" data-collapse="context" aria-expanded="false">
-        <span class="layer-icon">◧</span><span class="layer-card-title">Context layers<span class="layer-card-sub" style="display:block">Land details, bathymetry & addresses</span></span><span class="card-chevron">⌄</span>
+        <span class="layer-icon">◧</span><span class="layer-card-title">Topography<span class="layer-card-sub" style="display:block">Land cover, water, bathymetry, land details & addresses</span></span><span class="card-count" data-count="water"></span><span class="card-chevron">⌄</span>
       </button>
-      <div class="layer-card-body"><div class="card-options" style="margin-top:0;padding-top:0;border-top:0">
-        ${optionMarkup('landPoints', 'Land details')}${optionMarkup('bathymetry', 'Bathymetry')}${optionMarkup('addresses', 'Addresses')}
-      </div></div>
+      <div class="layer-card-body">
+        <div class="transport-section"><div class="transport-heading"><strong>LAND COVER</strong><span class="mini-actions"><button type="button" data-landcover-all>All</button><button type="button" data-landcover-none>None</button></span></div>
+          <div class="card-options solo" style="margin-top:6px;padding-top:0;border-top:0">${optionMarkup('landCover', 'Colour the ground by land cover', true)}</div>
+          <div class="item-grid">${landCoverItems.map(([id, label, color]) => swatchItem('landcover', id, label, color, state.landCover.has(id))).join('')}</div>
+          <button type="button" class="detail-link" data-open-topo="cover" aria-controls="detail-sidebar"><span>Cover breakdown</span><span aria-hidden="true">→</span></button></div>
+        <div class="transport-section"><div class="transport-heading"><strong>WATER</strong></div>
+        <div class="card-summary"><span>Water classes to display</span><span class="mini-actions"><button type="button" data-all="water">All</button><button type="button" data-none="water">None</button></span></div>
+        ${layerItems('water', groups.water.items)}
+        <div class="card-options">${optionMarkup('water', 'Show water', true)}${optionMarkup('waterLabels', 'Waterway names', true)}${optionMarkup('waterIntermittent', 'Intermittent waterways', true)}</div>
+        <button type="button" class="detail-link" data-open-topo="water" aria-controls="detail-sidebar"><span>Filter by water class</span><span class="detail-link-count" data-detail-count="water"></span><span aria-hidden="true">→</span></button></div>
+        <div class="card-options">${optionMarkup('landPoints', 'Land details')}${optionMarkup('bathymetry', 'Bathymetry')}${optionMarkup('addresses', 'Addresses')}</div>
+      </div>
     </section>`;
   document.getElementById('detail-body').innerHTML = detailSectionsMarkup();
+  renderGround();
   for (const kind of Object.keys(classKinds)) renderClassList(kind);
   updateCounts();
 }
@@ -1077,8 +1087,9 @@ function updateCounts() {
     const count = document.querySelector(`[data-count="${key}"]`);
     if (count) count.textContent = `${state.selected[key].size}/${groups[key].items.length}`;
   }
-  const groundCount = document.querySelector('[data-count="ground"]');
-  if (groundCount) groundCount.textContent = `${[state.options.landUse, state.options.landCover, state.options.divisionOutlines || state.options.divisionBoundaries || state.options.divisionLabels || state.options.divisionAreas].filter(Boolean).length}/3`;
+  const setCount = (key, value) => { const node = document.querySelector(`[data-count="${key}"]`); if (node) node.textContent = value; };
+  setCount('landuse', `${state.landUse.size}/${landUseFamilies.length}`);
+  setCount('regions', `${state.divisionLevels.size}/${divisionLevels.length}`);
   const transportationCount = document.querySelector('[data-count="transportation"]');
   if (transportationCount) transportationCount.textContent = `${state.selected.roads.size + state.selected.rail.size}/${groups.roads.items.length + groups.rail.items.length}`;
 }
@@ -1221,12 +1232,12 @@ function shareRows(items, shares, selected, attribute, empty) {
 }
 
 function renderGround() {
-  if (!document.getElementById('ground-scope')) return;
   const focus = state.regionFocus;
   const level = focus && divisionLevels.find(item => item[0] === focus.subtype)?.[1];
-  document.getElementById('ground-scope').innerHTML = focus
+  const scopeHtml = focus
     ? `<span class="scope-label">SCOPE</span><span class="scope-name"><strong>${escapeHtml(focus.name || 'Region')}</strong>${level ? ` <small>${escapeHtml(level)}</small>` : ''}</span><button type="button" data-region-clear aria-label="Measure the whole view again">Whole view ×</button>`
     : `<span class="scope-label">SCOPE</span><span class="scope-name">Whole view</span><span class="scope-hint">Pick a region to measure inside it</span>`;
+  document.querySelectorAll('[data-ground-scope]').forEach(node => { node.innerHTML = scopeHtml; });
   const scopeText = focus ? 'in region' : 'by area';
   const empty = null;
   const coverItems = landCoverItems.map(([id, label, color]) => ({ id, label, color }));
@@ -1258,10 +1269,11 @@ function renderGround() {
   updateDetailCounts();
 }
 
-function setGroundTab(tab) {
-  state.groundTab = tab;
-  document.querySelectorAll('[data-ground-tab]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.groundTab === tab)));
-  document.querySelectorAll('[data-ground-pane]').forEach(pane => { pane.hidden = pane.dataset.groundPane !== tab; });
+function setTopoTab(tab) {
+  state.topoTab = tab;
+  document.querySelectorAll('[data-topo-tab]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.topoTab === tab)));
+  document.querySelectorAll('[data-topo-pane]').forEach(pane => { pane.hidden = pane.dataset.topoPane !== tab; });
+  if (tab === 'water') observeClasses('water');
 }
 
 // The focused region keeps its own copy of the shape. Tiles drop small regions as you zoom out and pick them up again
@@ -1737,6 +1749,7 @@ function bindControls() {
   const placesEntry = controls.querySelector('[data-open-places]');
   const isMobile = () => window.matchMedia('(max-width:760px)').matches;
   let activeDetail = '';
+  const groundPanels = new Set(['landuse', 'regions', 'context']);
   const setDetail = (key, { focus = true } = {}) => {
     activeDetail = key;
     shell.classList.toggle('detail-open', Boolean(key));
@@ -1750,7 +1763,8 @@ function bindControls() {
     controls.querySelectorAll('[data-open-detail]').forEach(button => button.setAttribute('aria-expanded', String(button.dataset.openDetail === key)));
     if (key === 'places') void loadTaxonomy();
     if (classKinds[key]) observeClasses(key);
-    if (key === 'ground') { observeGround(); observeClasses('landuse'); }
+    if (groundPanels.has(key)) observeGround();
+    if (key === 'context' && state.topoTab === 'water') observeClasses('water');
     if (key === 'transportation') observeRoads();
     if (key === 'buildings') observeBuildings();
     if (key && focus) document.getElementById('close-detail').focus();
@@ -1764,7 +1778,7 @@ function bindControls() {
   setDetail('', { focus: false });
   document.getElementById('close-detail').addEventListener('click', closeDetailPanel);
   detail.addEventListener('keydown', event => { if (event.key === 'Escape') closeDetailPanel(); });
-  document.addEventListener('ctos:idle', () => { validateRegionFocus(); if (classKinds[activeDetail]) observeClasses(activeDetail); if (activeDetail === 'ground') observeClasses('landuse'); if (activeDetail === 'ground') observeGround(); if (activeDetail === 'transportation') observeRoads(); if (activeDetail === 'buildings') observeBuildings(); });
+  document.addEventListener('ctos:idle', () => { validateRegionFocus(); if (classKinds[activeDetail]) observeClasses(activeDetail); if (activeDetail === 'context' && state.topoTab === 'water') observeClasses('water'); if (groundPanels.has(activeDetail)) observeGround(); if (activeDetail === 'transportation') observeRoads(); if (activeDetail === 'buildings') observeBuildings(); });
   controls.addEventListener('change', event => {
     const input = event.target;
     if (input.dataset.mapTheme !== undefined) {
@@ -1823,7 +1837,11 @@ function bindControls() {
     if (input.dataset.group) {
       const set = state.selected[input.dataset.group];
       input.checked ? set.add(input.value) : set.delete(input.value);
-    } else if (input.dataset.option) state.options[input.dataset.option] = input.checked;
+    } else if (input.dataset.option) {
+      state.options[input.dataset.option] = input.checked;
+      // An option can appear in both sidebars; keep every copy in step.
+      controls.querySelectorAll(`input[data-option="${input.dataset.option}"]`).forEach(other => { other.checked = input.checked; });
+    }
     applyState();
     if (['landUse', 'landCover'].includes(input.dataset.option)) observeGround();
   });
@@ -1851,10 +1869,10 @@ function bindControls() {
       return;
     }
     if (event.target.closest('[data-place-zoom]')) { map.easeTo({ zoom: 14.5, duration: 600 }); return; }
-    const groundTab = event.target.closest('[data-ground-tab]');
-    if (groundTab) { setGroundTab(groundTab.dataset.groundTab); return; }
-    const openGround = event.target.closest('[data-open-ground]');
-    if (openGround) { setGroundTab(openGround.dataset.openGround); setDetail('ground'); return; }
+    const topoTab = event.target.closest('[data-topo-tab]');
+    if (topoTab) { setTopoTab(topoTab.dataset.topoTab); return; }
+    const openTopo = event.target.closest('[data-open-topo]');
+    if (openTopo) { setTopoTab(openTopo.dataset.openTopo); setDetail('context'); return; }
     // The three ground families share one pattern: a Set in state, checkboxes in the left card, rows in the sidebar.
     for (const [name, set, all] of [['landuse', 'landUse', landUseFamilies.map(family => family.id)], ['landcover', 'landCover', landCoverItems.map(item => item[0])], ['division', 'divisionLevels', divisionLevels.map(level => level[0])]]) {
       const bulk = event.target.closest(`[data-${name}-all],[data-${name}-none]`);
@@ -3179,6 +3197,15 @@ function setStatus(text, visible = true) {
 const TILE_CACHE_NAME = 'groundwork-pmtiles-v1';
 const TILE_CACHE_MAX_ENTRIES = 5000;
 const TILE_CACHE_TRIM_TO = 4000;
+const TILE_FETCH_RETRIES = 3;
+const TILE_RETRY_BASE_MS = 500;
+
+function isRetryableTileError(error) {
+  if (error?.name === 'AbortError') return false;
+  if (error instanceof TypeError) return true; // "Failed to fetch": connection dropped or reset
+  const status = Number(/\b(\d{3})\b/.exec(String(error?.message || ''))?.[1]);
+  return status === 429 || (status >= 500 && status < 600);
+}
 
 class CachingSource {
   constructor(url) {
@@ -3191,7 +3218,7 @@ class CachingSource {
   cacheRequest(offset, length) { return new Request(`https://tile-cache.invalid/${encodeURIComponent(this.url)}/${offset}-${length}`); }
   async getBytes(offset, length, signal, etag) {
     const cache = await this.cachePromise;
-    if (!cache) return this.network.getBytes(offset, length, signal, etag);
+    if (!cache) return this.fetchWithRetry(offset, length, signal, etag);
     const request = this.cacheRequest(offset, length);
     try {
       const hit = await cache.match(request);
@@ -3210,7 +3237,7 @@ class CachingSource {
     if (!entry) {
       const controller = new AbortController();
       entry = { controller, refs: 0 };
-      entry.promise = this.network.getBytes(offset, length, controller.signal, etag).then(result => {
+      entry.promise = this.fetchWithRetry(offset, length, controller.signal, etag).then(result => {
         this.store(cache, request, result);
         return result;
       }).finally(() => { if (this.inflight.get(key) === entry) this.inflight.delete(key); });
@@ -3229,6 +3256,23 @@ class CachingSource {
         error => { signal?.removeEventListener('abort', onAbort); reject(error); },
       );
     });
+  }
+  // Retries transient failures (dropped connections, S3 5xx/429) with backoff; aborts and other errors pass straight through.
+  async fetchWithRetry(offset, length, signal, etag) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.network.getBytes(offset, length, signal, etag);
+      } catch (error) {
+        if (signal?.aborted || attempt >= TILE_FETCH_RETRIES || !isRetryableTileError(error)) throw error;
+        const delay = TILE_RETRY_BASE_MS * 2 ** attempt * (0.75 + Math.random() * 0.5);
+        console.warn(`Tile fetch failed (${error?.message || error}); retry ${attempt + 1}/${TILE_FETCH_RETRIES} in ${Math.round(delay)} ms`);
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, delay);
+          const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); };
+          signal?.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+    }
   }
   async store(cache, request, result) {
     try {
@@ -3361,10 +3405,10 @@ async function main() {
   map = new maplibregl.Map({
     container: 'map',
     style: themedStyle(release),
-    center: cities['new-york'].center,
-    zoom: cities['new-york'].zoom,
+    center: [10, 20],
+    zoom: 1.4,
     pitch: 0,
-    projection: { type: 'mercator' },
+    projection: { type: 'globe' },
     canvasContextAttributes: { antialias: true },
     attributionControl: false,
     maxPitch: 70,
@@ -3377,10 +3421,9 @@ async function main() {
   map.on('style.load', () => {
     styleLoaded = true;
     if (state.threeD) ensure3DLayers();
-    if (stateChangedBeforeStyleLoad) {
-      stateChangedBeforeStyleLoad = false;
-      applyState();
-    }
+    // Always apply: several layers start hidden in the style and the defaults turn them on.
+    stateChangedBeforeStyleLoad = false;
+    applyState();
     schedulePlaceUpdate();
   });
   map.once('render', () => setStatus('', false));
