@@ -1705,6 +1705,7 @@ function bindMapSearch() {
     kind: 'featured-city',
   })), 'EXPLORE A CITY');
   const runNominatim = async (query, request, signal) => {
+    if (!active(request, signal)) return;
     message.textContent = 'Searching OpenStreetMap…';
     results.replaceChildren();
     try {
@@ -1715,19 +1716,6 @@ function bindMapSearch() {
       console.error('OpenStreetMap search failed:', error);
       message.textContent = 'OpenStreetMap search is unavailable. Try again or enter coordinates.';
     }
-  };
-  const runWikidata = async (query, request, signal) => {
-    if (!active(request, signal)) return;
-    message.textContent = 'Searching Wikidata…';
-    try {
-      const found = await geocoder.searchStage('wikidata', query, { signal });
-      if (!active(request, signal)) return;
-      if (found.length) { render(found, 'Wikidata'); return; }
-    } catch (error) {
-      if (!active(request, signal)) return;
-      console.error('Wikidata search failed:', error);
-    }
-    await runNominatim(query, request, signal);
   };
   const start = async query => {
     cancel();
@@ -1752,8 +1740,8 @@ function bindMapSearch() {
       message.textContent = 'Type at least 3 characters to search beyond bundled cities.';
       return;
     }
-    message.textContent = 'No bundled city match. Waiting to search Wikidata…';
-    timer = setTimeout(() => { void runWikidata(query, request, signal); }, Math.max(0, idleAt - Date.now()));
+    message.textContent = 'No bundled city match. Waiting to search OpenStreetMap…';
+    timer = setTimeout(() => { void runNominatim(query, request, signal); }, Math.max(0, idleAt - Date.now()));
   };
   const navigate = hit => {
     if (!hit || !map) return;

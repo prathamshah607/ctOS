@@ -62,7 +62,7 @@ test('local data load is shared and retried after a failed read', async () => {
   assert.equal(calls, 2);
 });
 
-test('submitted searches use Wikidata then Nominatim only after empty earlier stages', async () => {
+test('submitted searches use Nominatim only after the bundled cities find nothing', async () => {
   const { createGeocoder } = await geocoder;
   const sample = 'city_name\tcity_name_local\tadministrative_region\tcountry_name\tiso2\tlatitude\tlongitude\tpopulation\tfeature_code\nTestville\t\tState\tCountry\tXX\t12\t34\t10000\tPPL\n';
   const calls = [];
@@ -76,7 +76,6 @@ test('submitted searches use Wikidata then Nominatim only after empty earlier st
     fetchText: async () => sample,
     cache,
     providers: [
-      { id: 'wikidata', timeout: 100, run: async query => { calls.push(`wikidata:${query}`); return query === 'Known landmark' ? [{ title: 'Known landmark', lat: 1, lng: 2 }] : []; } },
       { id: 'nominatim', timeout: 100, run: async query => { calls.push(`nominatim:${query}`); return [{ title: query, lat: 3, lng: 4 }]; } },
     ],
   });
@@ -84,26 +83,19 @@ test('submitted searches use Wikidata then Nominatim only after empty earlier st
   assert.deepEqual(calls, []);
   assert.deepEqual(await search.search('Unknown place'), []);
   assert.deepEqual(calls, []);
-  assert.deepEqual(await search.searchStage('wikidata', 'Unknown place'), []);
-  assert.deepEqual(calls, ['wikidata:Unknown place']);
   assert.equal((await search.searchStage('nominatim', 'Unknown place'))[0].lng, 4);
-  assert.deepEqual(calls, ['wikidata:Unknown place', 'nominatim:Unknown place']);
-  assert.equal((await search.search('Known landmark', { remote: true }))[0].lng, 2);
-  assert.deepEqual(calls, ['wikidata:Unknown place', 'nominatim:Unknown place', 'wikidata:Known landmark']);
-  assert.equal((await search.search('Unknown place', { remote: true }))[0].lng, 4);
-  assert.equal(calls.length, 3);
+  assert.deepEqual(calls, ['nominatim:Unknown place']);
+  assert.equal((await search.search('Other place', { remote: true }))[0].lng, 4);
+  assert.deepEqual(calls, ['nominatim:Unknown place', 'nominatim:Other place']);
   await search.search('Unknown place', { remote: true });
-  assert.equal(calls.length, 3, 'empty Wikidata and successful Nominatim answers are cached');
+  assert.equal(calls.length, 2, 'Nominatim answers are cached');
+  await assert.rejects(search.searchStage('wikidata', 'Unknown place'), /Unknown geocoder stage/);
 });
 
 test('provided provider parsers retain geographic coordinates and reject non-places', async () => {
-  const { parseWikidata, parseNominatim, nominatimSearchUrl } = await import('../geocode-providers.mjs');
-  const wikidata = parseWikidata({ results: { bindings: [{
-    item: { value: 'http://www.wikidata.org/entity/Q123' }, itemLabel: { value: 'Test mountain' },
-    coord: { value: 'Point(2.5 48.5)' }, itemDescription: { value: 'mountain' },
-  }] } });
-  assert.equal(wikidata[0].lat, 48.5);
-  assert.equal(wikidata[0].lng, 2.5);
+  const providers = await import('../geocode-providers.mjs');
+  const { parseNominatim, nominatimSearchUrl } = providers;
+  assert.ok(!Object.keys(providers).some(name => /wikidata/i.test(name)), 'no Wikidata provider is exported');
   const nominatim = parseNominatim([
     { category: 'place', type: 'city', name: 'Test city', lat: '12', lon: '34', address: { country: 'Country' } },
   ]);

@@ -1,11 +1,10 @@
-// Browser-side forward geocoder: bundled cities, then Wikidata, then Nominatim.
-// The map UI starts remote fallbacks after a 300 ms typing pause.
+// Browser-side forward geocoder: bundled cities, then Nominatim.
+// The map UI starts the remote fallback after a 300 ms typing pause.
 import { createGeocodeCache } from './geocode-cache.mjs';
-import { searchWikidata, searchNominatim } from './geocode-providers.mjs';
+import { searchNominatim } from './geocode-providers.mjs';
 
 export const CITIES_URL = new URL('./cities.tsv', import.meta.url);
 const DEFAULT_PROVIDERS = [
-  { id: 'wikidata', timeout: 5000, run: searchWikidata },
   { id: 'nominatim', timeout: 4500, run: searchNominatim },
 ];
 const abortError = () => new DOMException('Aborted', 'AbortError');
