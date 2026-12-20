@@ -1,7 +1,5 @@
 // Place-search providers for the top bar. This is for EXPLORING: cities, towns,
 // villages, countries, regions, natural features and well-recognised landmarks.
-// It is deliberately not a venue finder; shops, restaurants and the like are
-// filtered out of every provider (Anthro mode handles those via Overture).
 // Adapted from the supplied geocode-providers.js for this standalone app.
 const privacyFetch = (url, options) => fetch(url, { credentials: 'omit', ...options });
 const identifiedFetch = (url, options) => fetch(url, { credentials: 'omit', referrerPolicy: 'origin', ...options });
@@ -60,37 +58,15 @@ function makeHit({ title, area = [], kind, lat, lng, provider, attribution, desc
 }
 
 /* ------------------------------------------------------------------ Wikidata */
-// One SPARQL request: name search (same index as the Wikidata search box), then
-// a class WHITELIST evaluated server-side. Events, people, works etc. can never
-// match because they are not subclasses of anything below.
+// One SPARQL request: name search (same index as the Wikidata search box),
+// keeping anything with coordinates that is not an event, person, work, taxon or
+// fictional entity, ranked by Wikipedia sitelinks.
+const NOT_PLACES = ['Q1190554', 'Q5', 'Q386724', 'Q17537576', 'Q16521', 'Q14897293']; // occurrence (events, battles, wars), human, work, creative work, taxon, fictional entity
 const WIKIDATA_SPARQL = 'https://query.wikidata.org/sparql';
 const CANDIDATES = 30;
 
-// [class QID, minimum Wikipedia sitelinks]. 0 = always a place. A floor means
-// "only if well-recognised" (the POI branch).
-export const WIKIDATA_ROOTS = [
-  ['Q486972', 0],   // human settlement (city, town, village, hamlet...)
-  ['Q3257686', 0],  // locality
-  ['Q123705', 0],   // neighbourhood
-  ['Q56061', 0],    // administrative territorial entity (districts, states, municipalities)
-  ['Q6256', 0],     // country
-  ['Q3624078', 0],  // sovereign state
-  ['Q5107', 0],     // continent
-  ['Q82794', 0],    // geographic region
-  ['Q618123', 0],   // geographical feature
-  ['Q271669', 0],   // landform (mountains, valleys, islands)
-  ['Q15324', 0],    // body of water
-  ['Q473972', 10],  // protected area / national park
-  ['Q570116', 25],  // tourist attraction
-  ['Q9259', 25],    // UNESCO World Heritage Site
-  ['Q839954', 25],  // archaeological site
-  ['Q4989906', 25], // monument
-  ['Q811979', 25],  // architectural structure (towers, bridges, temples...)
-];
-
 export function wikidataSparql(query) {
   const search = clean(query).replace(/[\\"]/g, ' ');
-  const values = WIKIDATA_ROOTS.map(([id, min]) => `(wd:${id} ${min})`).join(' ');
   return `SELECT ?item ?itemLabel ?itemDescription (SAMPLE(?c) AS ?coord) (MAX(?sl) AS ?sitelinks) WHERE {
   SERVICE wikibase:mwapi {
     bd:serviceParam wikibase:endpoint "www.wikidata.org" ;
@@ -101,9 +77,7 @@ export function wikidataSparql(query) {
     ?item wikibase:apiOutputItem mwapi:item .
   }
   ?item wdt:P625 ?c ; wikibase:sitelinks ?sl .
-  VALUES (?root ?min) { ${values} }
-  ?item wdt:P31/wdt:P279* ?root .
-  FILTER(?sl >= ?min)
+  FILTER NOT EXISTS { VALUES ?bad { ${NOT_PLACES.map(id => `wd:${id}`).join(' ')} } ?item wdt:P31/wdt:P279* ?bad . }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul". }
 }
 GROUP BY ?item ?itemLabel ?itemDescription
@@ -176,31 +150,17 @@ export async function searchWikidata(query, { signal } = {}) {
 
 /* ----------------------------------------------------------------- Nominatim */
 const NOMINATIM_SEARCH = 'https://nominatim.openstreetmap.org/search';
-const NOT_A_PLACE = new Set(['house', 'houses', 'plot', 'allotments', 'isolated_dwelling', 'farm', 'yes']);
 
 export function nominatimSearchUrl(query, limit = 10) {
   return `${NOMINATIM_SEARCH}?${new URLSearchParams({
     q: clean(query), format: 'jsonv2', limit: String(Math.max(1, Math.min(10, limit))),
     addressdetails: '1', 'accept-language': 'en', dedupe: '1',
-    layer: 'address,natural', // no shops, restaurants or other POIs
   })}`;
-}
-
-// Safety net in case `layer` is ignored: keep only exploration-worthy classes.
-export function nominatimKeeps(row) {
-  const category = row?.category ?? row?.class;
-  const type = row?.type;
-  const importance = Number(row?.importance) || 0;
-  if (category === 'place') return !NOT_A_PLACE.has(type);
-  if (category === 'boundary') return ['administrative', 'national_park', 'protected_area'].includes(type);
-  if (category === 'natural' || category === 'waterway') return importance >= 0.12;
-  if (category === 'tourism' || category === 'historic') return importance >= 0.3;
-  return false;
 }
 
 export function parseNominatim(rows) {
   if (!Array.isArray(rows)) return [];
-  const hits = rows.filter(nominatimKeeps).flatMap(row => {
+  const hits = rows.flatMap(row => {
     const lat = Number(row.lat);
     const lng = Number(row.lon);
     const a = row.address ?? {};

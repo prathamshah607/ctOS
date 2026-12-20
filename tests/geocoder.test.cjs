@@ -87,9 +87,9 @@ test('provided provider parsers retain geographic coordinates and reject non-pla
   assert.equal(wikidata[0].lng, 2.5);
   const nominatim = parseNominatim([
     { category: 'place', type: 'city', name: 'Test city', lat: '12', lon: '34', address: { country: 'Country' } },
-    { category: 'shop', type: 'supermarket', name: 'Shop', lat: '1', lon: '2' },
   ]);
   assert.equal(nominatim.length, 1);
   assert.equal(nominatim[0].lng, 34);
-  assert.match(nominatimSearchUrl('Test city'), /layer=address%2Cnatural/);
+  assert.doesNotMatch(nominatimSearchUrl('Test city'), /layer=/);
+  assert.equal(parseNominatim([{ category: 'amenity', type: 'university', name: 'IIT Madras', lat: '13', lon: '80' }]).length, 1);
 });
