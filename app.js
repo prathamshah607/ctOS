@@ -957,7 +957,8 @@ function detailSectionsMarkup() {
       <div class="detail-block"><h3>LEVELS <span data-detail-count="regions"></span></h3>
         <p class="control-explainer compact">Which administrative levels the map outlines, shades and names.</p>
         <div class="class-details-actions"><button type="button" data-division-all>All</button><button type="button" data-division-none>None</button></div>
-        <div class="item-grid" id="division-levels"></div></div>
+        <div class="item-grid" id="division-levels"></div>
+        <div class="card-options">${optionMarkup('divisionOutlines', 'Region outlines (every region of the selected levels)', true)}</div></div>
       <div class="detail-block"><h3>REGIONS IN VIEW <span id="region-count"></span></h3>
         <p class="control-explainer compact">Pick a region to outline it and measure its land use and land cover on their own tabs.</p>
         <input class="class-search" id="region-search" type="search" placeholder="Find a region…" autocomplete="off" aria-label="Search regions in view">
@@ -1004,7 +1005,7 @@ function buildControls() {
           <div class="item-grid">${landCoverItems.map(([id, label, color]) => swatchItem('landcover', id, label, color, state.landCover.has(id))).join('')}</div>
           <button type="button" class="detail-link" data-open-ground="cover" aria-controls="detail-sidebar"><span>Cover breakdown</span><span aria-hidden="true">→</span></button>`)}
         ${groundSection('REGIONS', 'Countries down to neighbourhoods', `
-          <div class="card-options">${optionMarkup('divisionOutlines', 'Region outlines (every region, coloured by level)', true)}${optionMarkup('divisionBoundaries', 'Boundaries', true)}${optionMarkup('divisionLabels', 'Names', true)}${optionMarkup('divisionAreas', 'Shade regions', true)}</div>
+          <div class="card-options">${optionMarkup('divisionBoundaries', 'Boundaries', true)}${optionMarkup('divisionLabels', 'Names', true)}${optionMarkup('divisionAreas', 'Shade regions', true)}</div>
           <button type="button" class="detail-link" data-open-ground="regions" aria-controls="detail-sidebar"><span>Levels & region scope</span><span class="detail-link-count" data-detail-count="regions"></span><span aria-hidden="true">→</span></button>`)}
       </div>
     </section>`;
