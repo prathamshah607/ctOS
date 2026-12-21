@@ -1,0 +1,90 @@
+/* Styles for the help, terms and privacy pages. Matches the app's black, grey and yellow look. */
+@font-face{font-family:Manrope;src:url('./fonts/Manrope-Regular.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:Manrope;src:url('./fonts/Manrope-Medium.ttf') format('truetype');font-weight:500;font-display:swap}
+@font-face{font-family:Manrope;src:url('./fonts/Manrope-SemiBold.ttf') format('truetype');font-weight:600;font-display:swap}
+@font-face{font-family:Manrope;src:url('./fonts/Manrope-Bold.ttf') format('truetype');font-weight:700;font-display:swap}
+@font-face{font-family:Manrope;src:url('./fonts/Manrope-ExtraBold.ttf') format('truetype');font-weight:800;font-display:swap}
+
+:root{--bg:#080808;--panel:#101010;--line:#3a3a3a;--text:#e6e6e6;--muted:#a3a3a3;--accent:#e7ef1d;font-family:Manrope,sans-serif;color:var(--text);background:var(--bg);color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:76px}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;font-size:15px;line-height:1.7}
+a{color:var(--accent)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+.page-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:20px;height:60px;padding:0 24px;background:#080808f2;border-bottom:1px solid var(--line)}
+.wordmark{display:flex;align-items:center;font-size:30px;line-height:1;font-weight:400;letter-spacing:-.1em;text-decoration:none;color:var(--text);white-space:nowrap}
+.wordmark-block{display:inline-block;background:#f5f5f5;color:#0a0a0a;font-weight:700;font-size:24px;line-height:22px;height:22px;width:58px;text-align:right;padding-right:3px;letter-spacing:-.08em}
+.wordmark-os{padding-left:2px}
+.page-nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+.page-nav a{color:var(--muted);text-decoration:none;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;padding:6px 10px;border:1px solid transparent}
+.page-nav a:hover{color:var(--text);border-color:var(--line)}
+.page-nav a[aria-current=page]{color:var(--accent);border-color:var(--accent)}
+.page-nav a.open-app{color:#080808;background:var(--accent);border-color:var(--accent)}
+
+.page{display:grid;grid-template-columns:240px minmax(0,1fr);gap:48px;max-width:1120px;margin:0 auto;padding:40px 24px 80px}
+.toc{position:sticky;top:84px;align-self:start;max-height:calc(100vh - 110px);overflow:auto;font-size:13px;border-left:1px solid var(--line);padding-left:16px}
+.toc h2{font-size:10px;letter-spacing:.14em;color:var(--accent);margin:0 0 10px;padding:0;border:0;font-weight:700}
+.toc ol{list-style:none;margin:0;padding:0}
+.toc li{margin:0}
+.toc a{display:block;color:var(--muted);text-decoration:none;padding:3px 0}
+.toc a:hover{color:var(--text)}
+.toc ol ol{padding-left:12px;font-size:12px}
+
+main{min-width:0;max-width:760px}
+.eyebrow{font-size:10px;letter-spacing:.14em;color:var(--accent);font-weight:700;text-transform:uppercase;margin:0}
+h1{font-size:38px;line-height:1.15;letter-spacing:-.03em;margin:8px 0 12px;font-weight:700}
+.lede{font-size:17px;color:#cfcfcf;margin:0 0 8px}
+.meta{font-size:12px;color:var(--muted);margin:0 0 32px}
+h2{font-size:24px;letter-spacing:-.02em;margin:56px 0 12px;padding-top:20px;border-top:1px solid var(--line);font-weight:700}
+h3{font-size:17px;margin:32px 0 8px;font-weight:700}
+h4{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:22px 0 6px}
+p,ul,ol{margin:0 0 14px}
+li{margin:4px 0}
+strong{color:#fff}
+code,kbd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;background:#1a1a1a;border:1px solid #333;padding:1px 5px}
+kbd{border-bottom-width:2px}
+
+.ui{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);white-space:nowrap}
+
+.callout{border:1px solid var(--line);border-left:3px solid var(--accent);background:var(--panel);padding:14px 18px;margin:18px 0}
+.callout p:last-child,.callout ul:last-child{margin-bottom:0}
+.callout-title{display:block;font-size:10px;letter-spacing:.14em;color:var(--accent);font-weight:700;text-transform:uppercase;margin-bottom:4px}
+
+.steps{counter-reset:step;list-style:none;padding:0}
+.steps>li{counter-increment:step;position:relative;padding-left:40px;margin:12px 0}
+.steps>li::before{content:counter(step);position:absolute;left:0;top:1px;width:26px;height:26px;display:grid;place-items:center;background:var(--accent);color:#080808;font-weight:800;font-size:13px}
+
+.table-wrap{overflow-x:auto;margin:14px 0 18px}
+table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.55}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid #2c2c2c}
+th{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);border-bottom-color:var(--line);font-weight:700}
+td:first-child{white-space:nowrap}
+
+.feature-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin:18px 0}
+.feature-grid.two{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.feature-grid>div{border:1px solid var(--line);background:var(--panel);padding:14px 16px}
+.feature-grid h4{margin:0 0 6px;color:var(--accent)}
+.feature-grid p{margin:0;font-size:13px;color:#cfcfcf}
+
+.page-footer{border-top:1px solid var(--line);padding:22px 24px;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:center}
+.page-footer a{color:var(--muted)}
+.page-footer a:hover{color:var(--accent)}
+
+@media(max-width:860px){
+  .page{grid-template-columns:1fr;gap:24px;padding-top:24px}
+  .toc{position:static;max-height:none;border-left:0;border:1px solid var(--line);padding:14px 16px}
+  h1{font-size:30px}
+  .page-header{height:auto;min-height:60px;flex-wrap:wrap;padding:10px 16px;gap:10px}
+  .page-nav{margin-left:0}
+}
+@media print{
+  .page-header,.toc,.page-footer{display:none}
+  :root{background:#fff;color:#000}
+  .page{display:block;padding:0}
+  a{color:#000}
+  strong{color:#000}
+  .callout,.feature-grid.two{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.feature-grid>div{background:#fff}
+}

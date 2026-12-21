@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#080808" />
+    <meta name="description" content="How to use ctOS: search for places, turn map layers on and off, filter buildings, roads, places and water, switch to 3D, and inspect Overture Maps features." />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="stylesheet" href="./pages.css" />
+    <title>ctOS user guide</title>
+  </head>
+  <body>
+    <header class="page-header">
+      <a class="wordmark" href="./" aria-label="ctOS, open the map"><span class="wordmark-block">ct</span><span class="wordmark-os">OS</span></a>
+      <nav class="page-nav" aria-label="Site">
+        <a href="./help.html" aria-current="page">Guide</a>
+        <a href="./terms.html">Terms</a>
+        <a href="./privacy.html">Privacy</a>
+        <a class="open-app" href="./">Open the map</a>
+      </nav>
+    </header>
+
+    <div class="page">
+      <nav class="toc" aria-label="On this page">
+        <h2>ON THIS PAGE</h2>
+        <ol>
+          <li><a href="#start">Getting started</a></li>
+          <li><a href="#screen">The screen at a glance</a></li>
+          <li><a href="#moving">Moving around the map</a></li>
+          <li><a href="#search">Searching for a place</a></li>
+          <li><a href="#layers">Turning layers on and off</a>
+            <ol>
+              <li><a href="#buildings">Buildings</a></li>
+              <li><a href="#landuse">Land use</a></li>
+              <li><a href="#regions">Regions</a></li>
+              <li><a href="#transportation">Transportation</a></li>
+              <li><a href="#infrastructure">Infrastructure</a></li>
+              <li><a href="#places">Places discovery</a></li>
+              <li><a href="#topography">Topography</a></li>
+            </ol>
+          </li>
+          <li><a href="#finetune">The fine-tune panel</a></li>
+          <li><a href="#3d">2D and 3D views</a></li>
+          <li><a href="#inspect">Inspecting a feature</a></li>
+          <li><a href="#appearance">Map appearance</a></li>
+          <li><a href="#mobile">Phones and tablets</a></li>
+          <li><a href="#data">About the data</a></li>
+          <li><a href="#troubleshooting">Troubleshooting</a></li>
+          <li><a href="#faq">Questions</a></li>
+        </ol>
+      </nav>
+
+      <main>
+        <p class="eyebrow">User guide</p>
+        <h1>How to use ctOS</h1>
+        <p class="lede">ctOS is a free map in your browser for exploring <a href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer">Overture Maps</a> data. You can look at buildings, roads, railways, water, land use, places and addresses anywhere in the world, filter them, view them in 3D, and click any feature to see what the data says about it.</p>
+        <p class="meta">There is nothing to install and no account to create.</p>
+
+        <h2 id="start">Getting started</h2>
+        <ol class="steps">
+          <li><strong>Open the map.</strong> Use a recent version of Chrome, Edge, Firefox or Safari, on a computer, tablet or phone. You need an internet connection, because the map data is loaded as you look around.</li>
+          <li><strong>Go somewhere.</strong> Click the search bar at the top and pick one of the featured cities, or type a city, a place or a pair of coordinates. The map flies there.</li>
+          <li><strong>Zoom in.</strong> Most detail, such as individual buildings and shops, only appears once you are zoomed in to street level.</li>
+          <li><strong>Choose what to see.</strong> Use the <span class="ui">Map layers</span> list on the left to show or hide buildings, roads, water and so on.</li>
+          <li><strong>Click anything.</strong> Click a building, road, shop or river to open its details on the right.</li>
+        </ol>
+        <div class="callout">
+          <span class="callout-title">Tip</span>
+          <p>The map opens on Midtown Manhattan, New York. Your choice of map colours is remembered the next time you visit. Everything else starts fresh each time.</p>
+        </div>
+
+        <h2 id="screen">The screen at a glance</h2>
+        <div class="feature-grid">
+          <div><h4>Search bar</h4><p>Top of the page. Find a city, place or coordinates.</p></div>
+          <div><h4>Left sidebar</h4><p>The map's centre coordinates, the date the map data was published, and the <span class="ui">Map layers</span> list. Map colours are at the bottom.</p></div>
+          <div><h4>The map</h4><p>Drag, zoom and tilt. Click features to inspect them.</p></div>
+          <div><h4>2D / 3D</h4><p>Top right of the map. Switches between a flat map and 3D buildings.</p></div>
+          <div><h4>Fine-tune panel</h4><p>Opens on the right when you click a <span class="ui">→</span> link in a layer card. Holds detailed filters and legends.</p></div>
+          <div><h4>Feature details</h4><p>Opens over the map when you click a feature.</p></div>
+        </div>
+        <p>At the top of the left sidebar:</p>
+        <ul>
+          <li><strong>Coordinates</strong> show the latitude and longitude of the centre of the map, and update as you move.</li>
+          <li><strong>Map updated on</strong> shows the date of the Overture release you are looking at.</li>
+          <li>The <span class="ui">←</span> button collapses the sidebar to give the map more room. Use <span class="ui">☰ Layers</span> at the top left of the map to bring it back.</li>
+        </ul>
+
+        <h2 id="moving">Moving around the map</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>To do this</th><th>With a mouse</th><th>On a touch screen</th></tr></thead>
+          <tbody>
+            <tr><td>Move the map</td><td>Click and drag</td><td>Drag with one finger</td></tr>
+            <tr><td>Zoom</td><td>Scroll wheel, double-click, or the <kbd>+</kbd> and <kbd>−</kbd> buttons at the bottom right</td><td>Pinch, or double-tap</td></tr>
+            <tr><td>Rotate</td><td>Right-click and drag, or hold <kbd>Ctrl</kbd> and drag</td><td>Twist with two fingers</td></tr>
+            <tr><td>Tilt</td><td>Right-click and drag up or down</td><td>Drag up or down with two fingers</td></tr>
+            <tr><td>Face north again</td><td>Click the compass button at the bottom right</td><td>Tap the compass button</td></tr>
+          </tbody>
+        </table></div>
+        <p>When the map is selected, the keyboard also works: arrow keys move it, <kbd>+</kbd> and <kbd>−</kbd> zoom, and <kbd>Shift</kbd> with the arrow keys rotates and tilts.</p>
+        <div class="callout">
+          <span class="callout-title">Zoom levels matter</span>
+          <ul>
+            <li><strong>Places</strong> (shops, restaurants, schools and other points of interest) appear from street level, about zoom 14.</li>
+            <li><strong>Road connectors</strong>, the points where road segments join, appear from zoom 15.</li>
+            <li>At low zoom, the published map tiles are simplified, so some details or colours only appear once you zoom in.</li>
+          </ul>
+        </div>
+
+        <h2 id="search">Searching for a place</h2>
+        <p>Click the search bar at the top to see a list of featured cities. Click one to go there.</p>
+        <p>To find somewhere else, start typing. You can search for:</p>
+        <ul>
+          <li><strong>Cities, towns and villages.</strong> ctOS first looks through a built-in list of about 50,000 places. This search happens on your device.</li>
+          <li><strong>Other places and landmarks.</strong> If the built-in list has no match and you pause typing, ctOS asks <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener noreferrer">Nominatim</a>, the OpenStreetMap search service, and shows its results. Results marked as coming from OpenStreetMap are credited in the list.</li>
+          <li><strong>Coordinates.</strong> Type a latitude and a longitude. All of these work:
+            <ul>
+              <li><code>28.6139, 77.2090</code> (latitude first)</li>
+              <li><code>28.6139° N, 77.2090° E</code></li>
+              <li><code>28°36'50"N 77°12'32"E</code> (degrees, minutes and seconds)</li>
+              <li><code>77°12′E 28°36′N</code> (any order, as long as you give N, S, E or W)</li>
+            </ul>
+            Coordinates are read on your device and never sent anywhere.
+          </li>
+        </ul>
+        <p>Use <kbd>↓</kbd> and <kbd>↑</kbd> to move through the results, <kbd>Enter</kbd> to pick one, and <kbd>Esc</kbd> to close the list.</p>
+        <div class="callout">
+          <span class="callout-title">Good to know</span>
+          <p>Searches of one or two letters are not sent online. OpenStreetMap's free service allows about one search per second, so if results take a moment, ctOS is waiting its turn. Online results are remembered on your device for up to 30 days, so repeating a search is instant. See the <a href="./privacy.html#storage">Privacy Policy</a> for how to clear this.</p>
+        </div>
+
+        <h2 id="layers">Turning layers on and off</h2>
+        <p>The <span class="ui">Map layers</span> list on the left has one card for each kind of map data. Every card works the same way:</p>
+        <ul>
+          <li>The <strong>tick box</strong> at the left of the card shows or hides that whole layer. A hidden layer downloads nothing, which makes the map faster.</li>
+          <li>Click the card's <strong>title</strong> or its <span class="ui">›</span> arrow to open it and see its options.</li>
+          <li>Inside, each <strong>coloured tick box</strong> is both a legend and a filter. The colour is what that kind of feature looks like on the map. Untick it to hide that kind.</li>
+          <li><span class="ui">All</span> and <span class="ui">None</span> tick or untick every box in a group.</li>
+          <li>The small <strong>count</strong> on the card, such as <code>12/14</code>, shows how many kinds are ticked.</li>
+          <li>A link ending in <span class="ui">→</span> opens the <a href="#finetune">fine-tune panel</a> with more options for that layer.</li>
+        </ul>
+        <p>Above the cards, <span class="ui">Disable all layers</span> and <span class="ui">Enable all layers</span> switch every card at once. Disabling everything and then switching on one card is a quick way to look at a single kind of data on its own.</p>
+
+        <h3 id="buildings">Buildings</h3>
+        <p>Buildings are coloured by what they are used for: residential, commercial, industrial, education, medical, civic, religious and so on. Grey means the data has no use recorded.</p>
+        <ul>
+          <li><strong>Show detailed parts in 2D</strong> draws the separate parts that some buildings are mapped in.</li>
+          <li><strong>Show shaped roofs in 3D</strong> draws sloped roofs where the data describes them.</li>
+          <li><span class="ui">Colour &amp; building types →</span> opens more options: colour buildings by recorded facade colour, facade material, height or roof shape; hide buildings below a minimum height so towers stand out; and filter by specific building type, such as <em>apartments</em>, <em>church</em> or <em>warehouse</em>.</li>
+        </ul>
+
+        <h3 id="landuse">Land use</h3>
+        <p>Colours the ground by what it is used for, in 16 groups such as residential, parks and gardens, farming, industrial and military. The colours match the building colours, so a school's grounds and its building agree.</p>
+        <p><span class="ui">Breakdown &amp; land use classes →</span> shows the share of mapped land in and around your view that each use covers, a slider for colour strength, and the detailed Overture land use classes behind each group.</p>
+
+        <h3 id="regions">Regions</h3>
+        <p>Shows administrative areas, from countries down to small neighbourhoods. Tick the levels you want outlined, shaded and named. Each level has its own outline colour, so you can see which areas sit inside which.</p>
+        <p><span class="ui">Display &amp; regions in view →</span> lets you choose boundaries, names, shading and outlines, and lists the regions in your current view. Pick a region to outline it and measure its land use and land cover. Pick it again to go back to measuring the whole view.</p>
+
+        <h3 id="transportation">Transportation</h3>
+        <p>Roads, railways, transit lines and ferries, in four groups:</p>
+        <ul>
+          <li><strong>Roadways</strong> from motorways down to footpaths, steps and cycleways.</li>
+          <li><strong>Railways</strong>: standard and narrow gauge.</li>
+          <li><strong>Transit lines</strong>: subway, light rail, tram, monorail and funicular.</li>
+          <li><strong>Other networks</strong>: road names, ferry routes and road connectors.</li>
+        </ul>
+        <p><span class="ui">Colour roads by speed, surface… →</span> recolours roads by road class, speed limit, surface (paved, unpaved and so on) or by whether they are a bridge, tunnel or ramp. The legend says how much of the road network in view actually records that detail, because speed limits and surfaces are only mapped in some places.</p>
+
+        <h3 id="infrastructure">Infrastructure</h3>
+        <p>Street furniture and structures: benches, bridges, towers, power lines, transit stops, barriers, piers, airports and more. Tick the groups you want, then use <span class="ui">Filter by type →</span> to pick individual types such as ATMs, bollards, street lamps or fire hydrants. The type list shows how many of each are in your current view.</p>
+        <div class="callout">
+          <p>Nothing from this card appears until at least one group is ticked.</p>
+        </div>
+
+        <h3 id="places">Places discovery</h3>
+        <p>Places are shops, restaurants, schools, hospitals, hotels, parks and other points of interest. Click the card to open its panel, where you can:</p>
+        <ul>
+          <li>Show or hide places and their names.</li>
+          <li><strong>Find in current view</strong>: search the places on screen by name, category or brand. Filter by operating status (operating, temporarily closed, permanently closed) and by how confident the data is that the place exists.</li>
+          <li><strong>Category filters</strong>: pick a broad group, such as <em>Food &amp; drink</em> or <em>Health care</em>, or browse and search more than 2,000 detailed categories, from <em>bakery</em> to <em>zoo</em>. Group and category filters work together.</li>
+          <li><strong>Results in view</strong>: a list of matching places on screen. Click one to zoom to it.</li>
+        </ul>
+        <p>Places only load from street level (about zoom 14), and the results only cover what is on screen. Move the map to see more.</p>
+
+        <h3 id="topography">Topography</h3>
+        <p>The natural and physical layers:</p>
+        <ul>
+          <li><strong>Land cover</strong>: what the ground is made of, such as forest, grass, cropland, wetland, bare ground, snow or built-up land. This comes from satellite-derived data. Land cover is drawn under land use; turn one off to read the other on its own.</li>
+          <li><strong>Water</strong>: oceans, rivers, streams, canals, lakes, reservoirs and more, with options for waterway names and intermittent waterways (ones that are sometimes dry).</li>
+          <li><strong>Land details</strong>: peaks, cliffs, trees and similar natural features.</li>
+          <li><strong>Bathymetry</strong>: the depth of the sea floor.</li>
+          <li><strong>Addresses</strong>: individual address points, where mapped.</li>
+        </ul>
+
+        <h2 id="finetune">The fine-tune panel</h2>
+        <p>The fine-tune panel opens on the right of the screen when you click a <span class="ui">→</span> link inside a layer card. Its title says which layer it is for. Close it with <span class="ui">×</span> or the <kbd>Esc</kbd> key.</p>
+        <p>Type filters in this panel, such as building type or infrastructure type, have:</p>
+        <ul>
+          <li><span class="ui">All</span> and <span class="ui">None</span> buttons.</li>
+          <li><strong>Only types in this map view</strong>, which shortens the list to the types actually on screen.</li>
+          <li>A search box to find a type by name.</li>
+        </ul>
+        <div class="callout">
+          <span class="callout-title">How the two kinds of filter combine</span>
+          <p>The groups ticked in the left sidebar and the types ticked in the fine-tune panel are separate filters, and a feature must pass both to be shown. If something you expect is missing, check both.</p>
+        </div>
+
+        <h2 id="3d">2D and 3D views</h2>
+        <p>Click <span class="ui">3D</span> at the top right of the map to tilt the view and raise buildings to their recorded heights. Click <span class="ui">2D</span> to go back to a flat map.</p>
+        <ul>
+          <li>Where a building has no recorded height, ctOS estimates one from its number of floors, at 3.2 metres per floor.</li>
+          <li>Buildings mapped as several parts, such as a tower on a podium, are drawn part by part.</li>
+          <li>Simple sloped roofs are shaped where the data allows. Other roofs are drawn flat.</li>
+          <li>In 3D, tilt and rotate the map as described in <a href="#moving">Moving around the map</a>.</li>
+        </ul>
+
+        <h2 id="inspect">Inspecting a feature</h2>
+        <p>Click any feature on the map to open its details. Your pointer changes to a hand over features you can click. If the feature is under construction, a yellow <strong>Under construction</strong> banner is the first thing in its details. Abandoned lines and closed places get a grey banner. The details depend on what you clicked:</p>
+        <ul>
+          <li><strong>Places</strong>: category, address, website and social links, operating status, confidence and data sources.</li>
+          <li><strong>Buildings</strong>: clicking any part of a building opens the whole building: its use, height, floors, address, roof and facade, and a list of all its parts, tallest first, with the part you clicked opened. Shops and other places inside its outline are listed too.</li>
+          <li><strong>Railways and transit lines</strong>: what kind of line it is in plain words, whether it runs in a tunnel, on a bridge or below ground, the network and operator, the lines it joins, and the stations near it. Click a station or line to open it.</li>
+          <li><strong>Roads</strong>: type, name, route numbers, surface, speed limit, one-way and access rules, signposted destinations, and the streets that meet it at each junction.</li>
+          <li><strong>Connectors</strong>: the roads or tracks that meet there.</li>
+          <li><strong>Stations and stops</strong>: the lines at a station, the routes stopping at a bus stop, operator, network, accessibility, opening hours and links to Wikipedia or Wikidata when recorded.</li>
+          <li><strong>Addresses, regions, water, land and bathymetry</strong>: a summary suited to each.</li>
+        </ul>
+        <p>Related features (building parts, stations, connected streets) come from the map data already loaded around your view. Pan or zoom out a little if a list looks incomplete.</p>
+        <p>Every value in the underlying data is listed in the expandable details section at the bottom. Close the details with <span class="ui">×</span>.</p>
+        <p>Links in the details go to the websites recorded in the map data. They open in a new tab. ctOS does not check these sites, so treat them as you would any link from an unknown source.</p>
+
+        <h2 id="appearance">Map appearance</h2>
+        <p>At the bottom of the left sidebar, <span class="ui">Map appearance</span> offers nine colour schemes, from <em>Jet black</em> through <em>Slate</em>, <em>Midnight blue</em> and <em>Blueprint</em> to light schemes like <em>Paper</em> and <em>Jet white</em>. <em>Original</em> is the default. Changing the scheme keeps your place on the map and your filters. Your choice is saved on your device for your next visit.</p>
+
+        <h2 id="mobile">Phones and tablets</h2>
+        <ul>
+          <li>On a narrow screen the sidebar is hidden. Tap <span class="ui">☰ Layers</span> at the top left to open it, and the <span class="ui">←</span> button to close it.</li>
+          <li>Feature details open from the bottom of the screen.</li>
+          <li>If your device or browser is set to save data, ctOS does not download nearby map tiles ahead of time.</li>
+        </ul>
+
+        <h2 id="data">About the data</h2>
+        <p>All map data comes from the <a href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer">Overture Maps Foundation</a>, which combines OpenStreetMap and other open sources. ctOS shows the data as published, so:</p>
+        <ul>
+          <li><strong>It can be incomplete or wrong.</strong> Missing buildings, old shop details, wrong heights and unlabelled roads are common. ctOS is a way to look at the data, not a statement that it is correct.</li>
+          <li><strong>It is updated about once a month.</strong> ctOS moves to a new release only after it has been tested. The date is shown as <span class="ui">Map updated on</span>.</li>
+          <li><strong>Detail varies by place.</strong> Speed limits, surfaces, heights and facade details are recorded in some cities and not others. Legends say how much of what is in view has the detail.</li>
+          <li><strong>It is not for navigation or safety.</strong> ctOS has no directions, live traffic or transit timetables, and does not show legal zoning or property boundaries.</li>
+        </ul>
+        <p>To fix something in the data, the best place is usually <a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>. Corrections there reach Overture in later releases.</p>
+        <p>Credit: map data © OpenStreetMap contributors and the Overture Maps Foundation. See <a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer">Overture's attribution page</a> for every source.</p>
+
+        <h2 id="troubleshooting">Troubleshooting</h2>
+        <h4>The map is blank or says it cannot connect</h4>
+        <ul>
+          <li>Check your internet connection and reload the page.</li>
+          <li>Some work, school or public networks, and some ad or privacy blockers, block the servers the map data comes from. Try another network, or allow the site in your blocker.</li>
+          <li>If Overture removes an old release, ctOS switches to the newest one by itself. Reloading once usually fixes a map that went blank for this reason.</li>
+        </ul>
+        <h4>A layer is switched on but I see nothing</h4>
+        <ul>
+          <li>Zoom in. Places need about zoom 14 and connectors zoom 15.</li>
+          <li>Check that at least one coloured box is ticked in that card, and in its fine-tune panel.</li>
+          <li>For buildings, check that the minimum height filter is set to <em>Any</em>.</li>
+          <li>The area may simply not be mapped in that much detail.</li>
+        </ul>
+        <h4>Search finds nothing</h4>
+        <ul>
+          <li>Try the city or town name rather than a street or building.</li>
+          <li>Type at least three letters, then pause so the online search can run.</li>
+          <li>Try coordinates instead.</li>
+        </ul>
+        <h4>The map is slow</h4>
+        <ul>
+          <li>Hide layers you are not using. Hidden layers download nothing.</li>
+          <li>Switch to 2D, or turn off shaped roofs.</li>
+          <li>Very large views at street level, especially in 3D over dense cities, are the heaviest.</li>
+        </ul>
+        <h4>Colours look grey or "unknown" at first</h4>
+        <p>At lower zoom levels, the published tiles leave out some details. Zoom in and the colours fill in once the detailed tiles load.</p>
+        <h4>I want to start over</h4>
+        <p>Reload the page to reset all layers and filters. To also forget your colour scheme and saved searches, clear this site's data in your browser settings. See <a href="./privacy.html#storage">what ctOS stores</a>.</p>
+
+        <h2 id="faq">Questions</h2>
+        <h4>Does ctOS cost anything?</h4>
+        <p>No. It is free, with no account, no ads and no paid tiers.</p>
+        <h4>Does ctOS know where I am?</h4>
+        <p>No. ctOS never asks for your location, and its security settings stop the page from reading it. The map shows wherever you move it to.</p>
+        <h4>Can I use ctOS offline?</h4>
+        <p>Not really. Recently viewed map tiles are kept on your device so going back to an area is faster, but ctOS needs a connection to load new areas.</p>
+        <h4>Can I download the data?</h4>
+        <p>ctOS is for viewing. To download Overture data, see <a href="https://docs.overturemaps.org/getting-data/" target="_blank" rel="noopener noreferrer">Overture's guide to getting data</a>.</p>
+        <h4>Can I get directions?</h4>
+        <p>No. ctOS is a data explorer, not a navigation app.</p>
+        <h4>How do I report a problem?</h4>
+        <p>Report bugs and suggestions on the <a href="https://github.com/prathamshah607/ctOS/issues" target="_blank" rel="noopener noreferrer">project's issue tracker</a>. Report security problems privately, as described in the <a href="./privacy.html#reporting">Privacy Policy</a>. Report errors in the map data to OpenStreetMap, as described in <a href="#data">About the data</a>.</p>
+      </main>
+    </div>
+
+    <footer class="page-footer">
+      <a href="./">Open the map</a>
+      <a href="./help.html">User guide</a>
+      <a href="./terms.html">Terms of Service</a>
+      <a href="./privacy.html">Privacy Policy</a>
+      <a href="https://github.com/prathamshah607/ctOS" target="_blank" rel="noopener noreferrer">Source code</a>
+      <span>Map data © OpenStreetMap contributors · Overture Maps Foundation</span>
+    </footer>
+  </body>
+</html>

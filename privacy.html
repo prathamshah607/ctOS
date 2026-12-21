@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#080808" />
+    <meta name="description" content="ctOS privacy policy: no accounts, cookies, analytics or tracking. What your browser sends to map and search services, what is stored on your device, and how the site is secured." />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="stylesheet" href="./pages.css" />
+    <title>ctOS Privacy Policy</title>
+  </head>
+  <body>
+    <header class="page-header">
+      <a class="wordmark" href="./" aria-label="ctOS, open the map"><span class="wordmark-block">ct</span><span class="wordmark-os">OS</span></a>
+      <nav class="page-nav" aria-label="Site">
+        <a href="./help.html">Guide</a>
+        <a href="./terms.html">Terms</a>
+        <a href="./privacy.html" aria-current="page">Privacy</a>
+        <a class="open-app" href="./">Open the map</a>
+      </nav>
+    </header>
+
+    <div class="page">
+      <nav class="toc" aria-label="On this page">
+        <h2>ON THIS PAGE</h2>
+        <ol>
+          <li><a href="#summary">The short version</a></li>
+          <li><a href="#collect">What we collect</a></li>
+          <li><a href="#third-parties">Services your browser contacts</a></li>
+          <li><a href="#storage">What is stored on your device</a></li>
+          <li><a href="#security">How ctOS protects you</a></li>
+          <li><a href="#links">Links to other sites</a></li>
+          <li><a href="#children">Children</a></li>
+          <li><a href="#rights">Your choices and rights</a></li>
+          <li><a href="#changes">Changes to this policy</a></li>
+          <li><a href="#reporting">Contact and security reports</a></li>
+        </ol>
+      </nav>
+
+      <main>
+        <p class="eyebrow">Legal</p>
+        <h1>Privacy Policy</h1>
+        <p class="meta">Effective 21 December 2026</p>
+        <p>This policy explains what happens to information when you use ctOS, the map explorer at this website (the "Service"). "We" and "us" mean the people who maintain ctOS.</p>
+
+        <h2 id="summary">The short version</h2>
+        <div class="feature-grid two">
+          <div><h4>No account</h4><p>There is no sign-up, log-in, profile or password.</p></div>
+          <div><h4>No tracking</h4><p>No analytics, no advertising, no tracking pixels, no fingerprinting and no cookies.</p></div>
+          <div><h4>No server of ours</h4><p>ctOS runs entirely in your browser. We have no database and receive nothing you do in the app.</p></div>
+          <div><h4>No location</h4><p>ctOS never asks for your location, camera or microphone, and the site's security settings forbid it.</p></div>
+        </div>
+        <p>To draw the map, your browser has to download map data from public services that we do not run. Those services see the requests your browser makes, as any website would. The rest of this page explains exactly which ones, and what they see.</p>
+
+        <h2 id="collect">What we collect</h2>
+        <p><strong>We do not collect personal information through the Service.</strong> ctOS is a set of static files: a web page, a stylesheet, scripts and data files. Once they have loaded, everything you do — moving the map, choosing layers, filtering, clicking features, choosing colours — happens on your device and is not sent to us.</p>
+        <p><strong>Hosting logs.</strong> The files are delivered by a web hosting provider. Like almost every host, it may automatically record basic request details, such as your IP address, the time, the file requested and your browser type, for security and to keep the service running. We do not use these records to identify or profile visitors, and we do not combine them with other data. They are kept under the hosting provider's own policies.</p>
+        <p><strong>If you contact us.</strong> If you open an issue or send a security report through GitHub, we receive what you choose to send and whatever your GitHub account shows publicly. We use it only to respond and to fix the problem. GitHub's own privacy statement applies to its service.</p>
+        <p>We do not sell, rent or share personal information, because we do not have any to share.</p>
+
+        <h2 id="third-parties">Services your browser contacts</h2>
+        <p>Your browser connects directly to the services below. We do not pass anything to them on your behalf. The site's security policy blocks connections to any other server.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Service</th><th>Why</th><th>What it receives</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>Overture Maps Foundation<br>map tiles, on Amazon Web Services</td>
+              <td>The map data you see. Requested as you move the map, and for areas just around your view so they appear faster.</td>
+              <td>Your IP address, browser type, and which map tiles you request. Because tiles cover particular areas, these requests show which parts of the world you are looking at.</td>
+            </tr>
+            <tr>
+              <td>Overture Maps Foundation<br>release catalogue</td>
+              <td>To check that the map release ctOS uses is still published.</td>
+              <td>Your IP address and browser type. It does not receive anything about what you look at.</td>
+            </tr>
+            <tr>
+              <td>MapLibre<br>map font server</td>
+              <td>The lettering used for labels on the map.</td>
+              <td>Your IP address, browser type, and which sets of characters are needed to draw the labels on screen.</td>
+            </tr>
+            <tr>
+              <td>OpenStreetMap Foundation<br>Nominatim search</td>
+              <td>Only when you type a search of three or more characters that the built-in list of cities cannot answer.</td>
+              <td>The text you typed, your IP address, browser type, and the address of this website. It never receives coordinates you type, or searches the built-in list answers.</td>
+            </tr>
+          </tbody>
+        </table></div>
+        <p>None of these requests carry cookies or log-in details: ctOS tells your browser to leave them out. Requests to other sites reveal only the address of this website, never the page you are on.</p>
+        <p>Each service handles what it receives under its own terms. See the <a href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer">Overture Maps Foundation</a>, <a href="https://aws.amazon.com/privacy/" target="_blank" rel="noopener noreferrer">Amazon Web Services privacy notice</a>, <a href="https://maplibre.org/" target="_blank" rel="noopener noreferrer">MapLibre</a> and the <a href="https://osmfoundation.org/wiki/Privacy_Policy" target="_blank" rel="noopener noreferrer">OpenStreetMap Foundation privacy policy</a>.</p>
+        <div class="callout">
+          <span class="callout-title">Keeping a search to yourself</span>
+          <p>If you do not want a search sent to OpenStreetMap, type coordinates instead, or search for a city in the built-in list, which covers about 50,000 cities and towns. Both are handled on your device.</p>
+        </div>
+
+        <h2 id="storage">What is stored on your device</h2>
+        <p>ctOS uses your browser's own storage to remember a few things. None of it is sent to us, and none of it is a cookie. It stays on your device until it expires or you clear it.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>What</th><th>Why</th><th>How long</th></tr></thead>
+          <tbody>
+            <tr><td>Your map colour scheme</td><td>So the map looks the way you left it.</td><td>Until you clear it</td></tr>
+            <tr><td>A note of the map release</td><td>Only if Overture removes the release ctOS uses, so the map switches to a working one instead of going blank.</td><td>Until ctOS is next updated</td></tr>
+            <tr><td>Online search results</td><td>So repeating a search is instant and does not contact OpenStreetMap again. Stores the text of searches that went online, and their results. Holds up to 2,000 searches.</td><td>30 days, or 1 day for searches that found nothing</td></tr>
+            <tr><td>Map tiles</td><td>So areas you have already seen load faster. Holds up to 5,000 tiles; the oldest are removed first.</td><td>Until replaced or cleared</td></tr>
+            <tr><td>A one-time recovery flag</td><td>Stops ctOS from repeatedly trying the same release fix.</td><td>Until you close the tab</td></tr>
+          </tbody>
+        </table></div>
+        <p><strong>To clear all of it,</strong> open your browser's settings and clear the site data (sometimes called "cookies and site data") for this website. Private or incognito windows clear it when you close them. ctOS works normally if storage is blocked; it just will not remember your colours or speed up repeat visits.</p>
+
+        <h2 id="security">How ctOS protects you</h2>
+        <p>ctOS is built so that there is as little as possible to attack, and nothing about you worth stealing. These protections are in place:</p>
+
+        <h3>Nothing to breach</h3>
+        <ul>
+          <li><strong>No accounts or passwords.</strong> There is nothing to leak, phish or reset.</li>
+          <li><strong>No server of our own.</strong> There is no database of users, searches or activity.</li>
+          <li><strong>No keys or secrets</strong> in the site. The map uses public data that needs no key.</li>
+        </ul>
+
+        <h3>Only our own code runs</h3>
+        <ul>
+          <li><strong>A strict Content Security Policy.</strong> The browser is told to run only scripts that come from this website, never scripts from other sites or code written into the page. Plug-ins and embedded objects are blocked, and the page cannot send form data anywhere.</li>
+          <li><strong>Connections are allow-listed.</strong> The page may only connect to the four services listed in <a href="#third-parties">Services your browser contacts</a>. Even a bug could not send data to anywhere else.</li>
+          <li><strong>No third-party scripts.</strong> The mapping libraries are copied into the site and served from it, at fixed versions, instead of being loaded from someone else's server. There are no advertising, analytics or social media scripts.</li>
+          <li><strong>Tamper checks.</strong> The libraries and stylesheet are loaded with integrity hashes, so your browser refuses to run them if even one byte has changed.</li>
+        </ul>
+
+        <h3>Safe handling of map data</h3>
+        <ul>
+          <li><strong>Map text is never run as code.</strong> Names, addresses and other text from the map data are cleaned before they are shown, so a malicious place name cannot inject anything into the page.</li>
+          <li><strong>Safe links.</strong> Only ordinary web links (<code>http</code> and <code>https</code>) from the map data are shown as links. They open in a new tab that cannot reach back into ctOS, and do not tell the other site which page you came from.</li>
+          <li><strong>Limits on outside data.</strong> Search text is capped in length, search replies that are too large are refused, and coordinates are checked to be real positions before the map moves.</li>
+          <li><strong>Polite searching.</strong> Online searches wait until you pause typing, are limited to one a second, and are remembered so they are not repeated.</li>
+        </ul>
+
+        <h3>Safe connections</h3>
+        <ul>
+          <li><strong>Encrypted only.</strong> The site and every service it uses are reached over HTTPS. The browser is told to upgrade any plain connection and, where the host supports it, to always use HTTPS for this site.</li>
+          <li><strong>No framing.</strong> Other sites cannot load ctOS inside their own pages, which protects against click-jacking tricks.</li>
+          <li><strong>Device features switched off.</strong> The site tells your browser it will never use your location, camera, microphone, motion sensors, USB devices, payments or similar features, so you will never be asked for them.</li>
+          <li><strong>Other isolation headers,</strong> where the host supports them, stop browsers from guessing file types, and keep other sites' windows separate from this one.</li>
+        </ul>
+
+        <h3>Careful updates</h3>
+        <ul>
+          <li><strong>Every change is tested.</strong> Automated tests run on every change. They fail if a third-party script appears, if a library's integrity hash is out of date, or if the security policy is weakened.</li>
+          <li><strong>Tested map releases only.</strong> A weekly job checks for new Overture data and library updates. It adopts them only after automated tests, a security check and a real browser test pass. A library version must be at least 7 days old before it is used, and its download is checked against the official registry's checksum. Visitors stay on the last tested release until a new one passes.</li>
+          <li><strong>Limited permissions.</strong> The job that handles downloaded code cannot change the site. A separate step publishes only the exact change that was tested.</li>
+        </ul>
+        <p>No system is perfectly secure. If you find a weakness, please report it as described <a href="#reporting">below</a>.</p>
+
+        <h2 id="links">Links to other sites</h2>
+        <p>The details shown for a place can include its website or social media pages, taken from the map data. ctOS does not check these sites. When you follow one, you leave ctOS, and that site's own privacy policy applies.</p>
+
+        <h2 id="children">Children</h2>
+        <p>ctOS does not knowingly collect information from anyone, including children. Since there are no accounts or forms, there is nothing for a child to submit.</p>
+
+        <h2 id="rights">Your choices and rights</h2>
+        <ul>
+          <li>You can use ctOS without giving us any information at all.</li>
+          <li>You can clear everything ctOS stores on your device at any time, as described in <a href="#storage">What is stored on your device</a>.</li>
+          <li>You can avoid sending searches online by using coordinates or the built-in city list.</li>
+          <li>Depending on where you live, you may have rights to access, correct or delete personal information about you. Because we do not hold any through the Service, there is usually nothing to access or delete. For information held by a service in <a href="#third-parties">the list above</a>, contact that service. For anything you sent us through GitHub, contact us as below.</li>
+        </ul>
+
+        <h2 id="changes">Changes to this policy</h2>
+        <p>If we change how ctOS handles information, we will update this page and its effective date. If a change would mean collecting personal information, we will say so clearly on this page before it takes effect.</p>
+
+        <h2 id="reporting">Contact and security reports</h2>
+        <ul>
+          <li><strong>Privacy questions and general feedback:</strong> open an issue on the <a href="https://github.com/prathamshah607/ctOS/issues" target="_blank" rel="noopener noreferrer">project's issue tracker</a>.</li>
+          <li><strong>Security vulnerabilities:</strong> please report them privately using the <a href="https://github.com/prathamshah607/ctOS/security/advisories/new" target="_blank" rel="noopener noreferrer">private vulnerability report form</a>. Do not open a public issue. This contact is also published in the site's <a href="./.well-known/security.txt">security.txt</a> file.</li>
+        </ul>
+        <p>See also the <a href="./terms.html">Terms of Service</a> and the <a href="./help.html">User guide</a>.</p>
+      </main>
+    </div>
+
+    <footer class="page-footer">
+      <a href="./">Open the map</a>
+      <a href="./help.html">User guide</a>
+      <a href="./terms.html">Terms of Service</a>
+      <a href="./privacy.html">Privacy Policy</a>
+      <a href="https://github.com/prathamshah607/ctOS" target="_blank" rel="noopener noreferrer">Source code</a>
+      <span>Map data © OpenStreetMap contributors · Overture Maps Foundation</span>
+    </footer>
+  </body>
+</html>

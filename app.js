@@ -2224,12 +2224,18 @@ function inspectorSection(content, title) {
 }
 
 function inspectorFact(target, label, value) {
-  if (value === null || value === undefined || value === '') return false;
+  if (value === null || value === undefined || value === '') return null;
   const row = inspectorElement('div', 'feature-fact');
   row.append(inspectorElement('span', 'feature-fact-label', label));
   row.append(inspectorElement('strong', 'feature-fact-value', value));
   target.append(row);
-  return true;
+  return row;
+}
+
+// An OpenStreetMap record id in Overture sources looks like w95579501@25: element letter, number, @version.
+function osmRecordUrl(recordId) {
+  const match = /^([nwr])(\d+)(?:@\d+)?$/.exec(String(recordId || ''));
+  return match ? `https://www.openstreetmap.org/${{ n: 'node', w: 'way', r: 'relation' }[match[1]]}/${match[2]}` : '';
 }
 
 function inspectorSources(properties, content) {
@@ -2238,13 +2244,15 @@ function inspectorSources(properties, content) {
   if (!sources.length) section.append(inspectorElement('p', 'place-detail-empty', 'No source details are available in this tile.'));
   sources.forEach(source => {
     const card = inspectorElement('div', 'place-source-card');
-    const provider = source.provider || source.dataset || source.resource || 'Unspecified source';
-    card.append(inspectorElement('strong', 'place-source-name', humanize(provider)));
-    const meta = [source.resource && source.resource !== provider ? humanize(source.resource) : '',
-      source.property ? `Field: ${humanize(source.property)}` : '',
-      source.update_time ? `Updated ${String(source.update_time).slice(0, 10)}` : '',
+    const provider = source.dataset || source.provider || source.resource || 'Unspecified source';
+    card.append(inspectorElement('strong', 'place-source-name', provider === 'OpenStreetMap' ? provider : humanize(provider)));
+    const meta = [source.property ? `Field: ${humanize(source.property.replace(/^\//, ''))}` : '',
+      Array.isArray(source.between) ? `Covers ${inspectorRangeText(source.between)}` : '',
+      source.update_time ? `Edited ${String(source.update_time).slice(0, 10)}` : '',
       source.license ? `License: ${source.license}` : ''].filter(Boolean);
     if (meta.length) card.append(inspectorElement('span', 'place-source-meta', meta.join(' · ')));
+    const url = /osm|openstreetmap/i.test(`${source.provider} ${source.dataset}`) ? osmRecordUrl(source.record_id) : '';
+    if (url) inspectorLink(card, 'feature-source-link', url, 'Open this record on OpenStreetMap ↗');
     section.append(card);
   });
 }
@@ -2293,59 +2301,431 @@ function inspectorAllFields(properties, feature, content) {
   content.append(details);
 }
 
-function inspectorRelatedSegments(connectorId) {
-  if (!map?.querySourceFeatures || !connectorId) return [];
+const inspectorTrue = value => value === true || value === 'true';
+
+function inspectorLink(target, className, href, text) {
+  const link = inspectorElement('a', className, text);
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  target.append(link);
+  return link;
+}
+
+function inspectorButton(target, title, detail, onClick) {
+  const button = inspectorElement('button', 'feature-related-link');
+  button.type = 'button';
+  button.append(inspectorElement('strong', '', title));
+  if (detail) button.append(inspectorElement('span', '', detail));
+  button.addEventListener('click', onClick);
+  target.append(button);
+  return button;
+}
+
+function inspectorChips(target, values) {
+  const chips = inspectorElement('div', 'place-chip-list');
+  values.forEach(value => chips.append(inspectorElement('span', 'place-chip', value)));
+  target.append(chips);
+}
+
+const inspectorPercent = value => `${Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 100)}%`;
+function inspectorRangeText(between) { return `${inspectorPercent(between[0])}–${inspectorPercent(between[1])} of its length`; }
+// A rule with no `between`, or one that spans [0, 1], covers the whole feature.
+function ruleCoversAll(rule) {
+  const between = rule?.between;
+  return !Array.isArray(between) || (Number(between[0]) <= 0.001 && Number(between[1]) >= 0.999);
+}
+
+// Overture flag rules look like [{ values: ['is_tunnel'], between: [0.4, 1] }]. Returns flag -> the rules that set it.
+function inspectorFlags(...values) {
+  const flags = new Map();
+  for (const rule of values.flatMap(placeList)) {
+    const list = typeof rule === 'string' ? [rule] : Array.isArray(rule?.values) ? rule.values : [];
+    for (const flag of list) {
+      if (typeof flag !== 'string') continue;
+      if (!flags.has(flag)) flags.set(flag, []);
+      flags.get(flag).push(rule);
+    }
+  }
+  return flags;
+}
+const flagExtent = rules => rules.some(ruleCoversAll) ? 'Whole segment' : rules.map(rule => inspectorRangeText(rule.between)).join(', ');
+
+function inspectorTags(properties) {
+  const tags = parseProperty(properties.source_tags);
+  return tags && typeof tags === 'object' && !Array.isArray(tags) ? tags : {};
+}
+
+// OpenStreetMap marks something being built with `construction=<what it will be>`, `construction:<key>=<value>`, or
+// the value `construction` on its main key (highway=construction). `tower:construction` and other `<key>:construction`
+// tags say how a thing is built, not that it is unfinished, so they do not count.
+const CONSTRUCTION_KEYS = ['highway', 'railway', 'building', 'landuse', 'amenity', 'leisure', 'power', 'man_made', 'waterway', 'aeroway', 'public_transport', 'bridge', 'tunnel', 'station'];
+
+// The status that goes at the very top of the inspector: under construction first, then abandoned or closed.
+function featureStatus(type, properties, extra = {}) {
+  const noun = type === 'segment' ? (properties.subtype === 'rail' ? 'line' : properties.subtype === 'water' ? 'route' : 'road') : type === 'building' || type === 'building_part' ? 'building' : 'feature';
+  const flags = type === 'segment' ? inspectorFlags(properties.road_flags, properties.rail_flags) : new Map();
+  const tags = inspectorTags(properties);
+  const opening = tags.opening_date ? ` Expected to open: ${tags.opening_date}.` : '';
+  const building = flags.get('is_under_construction');
+  if (building) {
+    return { kind: 'construction', title: 'Under construction', detail: building.some(ruleCoversAll)
+      ? `This ${noun} is still being built and is not open yet.${opening}`
+      : `Part of this ${noun} is still being built: ${flagExtent(building)}.${opening}` };
+  }
+  if (type === 'land_use' && (properties.subtype === 'construction' || properties.class === 'construction')) {
+    return { kind: 'construction', title: 'Construction site', detail: `This land is mapped as an active building or engineering site.${opening}` };
+  }
+  let planned = tags.construction && tags.construction !== 'no' ? tags.construction : '';
+  for (const key of CONSTRUCTION_KEYS) {
+    if (!planned && tags[key] === 'construction') planned = tags[`construction:${key}`] || 'yes';
+    if (!planned && tags[`construction:${key}`] && tags[`construction:${key}`] !== 'no') planned = tags[`construction:${key}`];
+  }
+  if (planned) {
+    return { kind: 'construction', title: 'Under construction', detail: `${planned === 'yes' ? `This ${noun} is still being built.` : `Being built as: ${humanize(planned)}.`}${opening}` };
+  }
+  if (extra.site) {
+    return { kind: 'construction', title: 'Under construction', detail: `This building stands on a site mapped as under construction${extra.site.name ? ` (${extra.site.name})` : ''}. It may not be finished or open.` };
+  }
+  const abandoned = flags.get('is_abandoned');
+  if (abandoned) return { kind: 'abandoned', title: 'Abandoned', detail: abandoned.some(ruleCoversAll) ? `This ${noun} is no longer in use.` : `Part of this ${noun} is no longer in use: ${flagExtent(abandoned)}.` };
+  if (['abandoned', 'disused'].some(value => tags.railway === value || tags.highway === value)) return { kind: 'abandoned', title: humanize(tags.railway || tags.highway), detail: `This ${noun} is no longer in use.` };
+  if (type === 'place' && properties.operating_status === 'permanently_closed') return { kind: 'abandoned', title: 'Permanently closed', detail: 'This place is listed as closed for good.' };
+  if (type === 'place' && properties.operating_status === 'temporarily_closed') return { kind: 'abandoned', title: 'Temporarily closed', detail: 'This place is listed as closed for now.' };
+  return null;
+}
+
+function inspectorStatusBanner(content, status) {
+  const banner = inspectorElement('div', `feature-status-banner is-${status.kind}`);
+  banner.setAttribute('role', 'status');
+  banner.append(inspectorElement('strong', 'feature-status-title', status.title));
+  if (status.detail) banner.append(inspectorElement('span', 'feature-status-detail', status.detail));
+  content.append(banner);
+}
+
+// ---- Reading neighbours from the loaded tiles -------------------------------------------------------------------
+// MapLibre's querySourceFeatures results do not say which source layer they came from, so each is tagged here:
+// showInspector needs the layer to know what a feature opened from a link in the panel is.
+function inspectorLoaded(source, sourceLayer) {
+  if (!map?.querySourceFeatures) return [];
   let features;
-  try { features = map.querySourceFeatures('transportation', { sourceLayer: 'segment' }); }
-  catch { return []; }
+  try { features = map.querySourceFeatures(source, { sourceLayer }) || []; } catch { return []; }
+  for (const feature of features) if (feature && typeof feature === 'object' && !feature.__inspectorLayer) feature.__inspectorLayer = sourceLayer;
+  return features;
+}
+
+const inspectorFeatureId = feature => feature?.properties?.id ?? feature?.id;
+function inspectorUnique(features) {
   const seen = new Set();
   return features.filter(feature => {
-    const id = feature.properties?.id || feature.id;
-    if (seen.has(id)) return false;
-    if (!placeList(feature.properties?.connectors).some(item => item?.connector_id === connectorId)) return false;
+    const id = inspectorFeatureId(feature);
+    if (id === undefined || id === null || seen.has(id)) return false;
     seen.add(id);
     return true;
   });
 }
 
-function renderSegmentInspector(properties, content) {
+// Every coordinate path of a geometry: a point is a one-point path, a polygon contributes its rings.
+function geometryPaths(geometry) {
+  const c = geometry?.coordinates;
+  if (!Array.isArray(c)) return [];
+  switch (geometry.type) {
+    case 'Point': return [[c]];
+    case 'MultiPoint': return c.map(point => [point]);
+    case 'LineString': return [c];
+    case 'MultiLineString': case 'Polygon': return c;
+    case 'MultiPolygon': return c.flat();
+    default: return [];
+  }
+}
+
+function geometryAnchor(geometry) {
+  const path = geometryPaths(geometry)[0];
+  if (!path?.length) return null;
+  const points = path.length > 1 && path[0][0] === path.at(-1)[0] && path[0][1] === path.at(-1)[1] ? path.slice(0, -1) : path;
+  return [points.reduce((sum, p) => sum + p[0], 0) / points.length, points.reduce((sum, p) => sum + p[1], 0) / points.length];
+}
+
+function metersToPath(point, path) {
+  const k = Math.cos(point[1] * Math.PI / 180) * 111320;
+  const project = c => [(c[0] - point[0]) * k, (c[1] - point[1]) * 110540];
+  if (path.length === 1) return Math.hypot(...project(path[0]));
+  let best = Infinity;
+  for (let i = 0; i + 1 < path.length; i++) best = Math.min(best, segmentDistance([0, 0], project(path[i]), project(path[i + 1])));
+  return best;
+}
+
+function pointInRing(point, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > point[1]) !== (yj > point[1]) && point[0] < (xj - xi) * (point[1] - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function pointInPolygonGeometry(point, geometry) {
+  const polygons = geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : [];
+  return polygons.some(polygon => polygon?.[0] && pointInRing(point, polygon[0]) && !polygon.slice(1).some(hole => pointInRing(point, hole)));
+}
+
+// ---- Transportation ---------------------------------------------------------------------------------------------
+// Plain-language notes for each rail and road class. The vocabulary test checks every published class has one.
+const railClassNotes = {
+  subway: 'Subway or metro: rapid-transit trains on their own tracks, kept apart from street traffic, mostly in tunnels or on viaducts.',
+  light_rail: 'Light rail: lighter, frequent trains that may run partly on streets.',
+  tram: 'Tram or streetcar: rail cars running on tracks laid in the street, sharing space with traffic.',
+  monorail: 'Monorail: trains running on a single raised beam.',
+  funicular: 'Funicular: cable-hauled cars climbing a steep slope.',
+  standard_gauge: 'Mainline railway on standard-gauge track (1,435 mm): intercity, commuter or freight trains.',
+  narrow_gauge: 'Railway on narrow-gauge track, narrower than the 1,435 mm standard: often mountain, industrial or heritage lines.',
+  unknown: 'Railway track; the source does not say what kind.',
+};
+const roadClassNotes = {
+  motorway: 'Motorway or freeway: a controlled-access highway with no junctions at street level.',
+  trunk: 'Trunk road: a major route between cities, often divided.',
+  primary: 'Primary road: a main route linking towns or large districts.',
+  secondary: 'Secondary road: links smaller towns or districts.',
+  tertiary: 'Tertiary road: links neighbourhoods and villages.',
+  residential: 'Residential street: gives access to homes.',
+  living_street: 'Living street: pedestrians have priority and traffic moves at walking pace.',
+  unclassified: 'Minor public road.',
+  service: 'Service road: access to a site, car park, alley or driveway.',
+  pedestrian: 'Pedestrian street: closed to most motor traffic.',
+  footway: 'Footway: a path meant for people on foot.',
+  steps: 'Steps or a stairway.',
+  path: 'Path: a general or shared-use path.',
+  track: 'Track: a farm or forest road, often unpaved.',
+  cycleway: 'Cycleway: a path or lane for bicycles.',
+  bridleway: 'Bridleway: a path for horse riders.',
+  unknown: 'Road; the source does not say what kind.',
+};
+const segmentFlagLabels = { is_tunnel: 'Tunnel', is_bridge: 'Bridge or viaduct', is_covered: 'Covered', is_indoor: 'Indoors', is_link: 'Ramp or link', is_passenger: 'Passenger service', is_freight: 'Freight service', is_disused: 'Disused' };
+// Shown in the status banner instead.
+const segmentStatusFlags = ['is_under_construction', 'is_abandoned'];
+
+function levelText(value) {
+  const level = Number(value);
+  if (!Number.isFinite(level) || level === 0) return 'Street level';
+  return level < 0 ? `Below ground · layer ${level}` : `Raised · layer ${level}`;
+}
+
+function segmentLabel(properties = {}) {
+  const named = englishName(properties) || placeList(properties.routes).find(route => route?.name)?.name;
+  if (named) return named;
+  if (properties.subtype === 'rail') return `unnamed ${humanize(properties.class || 'rail').toLowerCase()} track`;
+  return humanize(properties.subclass || properties.class || properties.subtype || 'segment');
+}
+
+function connectorSegments(segments) {
+  const byConnector = new Map();
+  for (const segment of segments) {
+    for (const item of placeList(segment.properties?.connectors)) {
+      if (!item?.connector_id) continue;
+      if (!byConnector.has(item.connector_id)) byConnector.set(item.connector_id, []);
+      byConnector.get(item.connector_id).push(segment);
+    }
+  }
+  return byConnector;
+}
+
+const RAIL_STATION_CLASSES = ['subway_station', 'railway_station', 'railway_halt'];
+const STREET_RAIL_CLASSES = ['tram', 'light_rail'];
+// Stations within this distance of a line's track count as on it.
+const STATION_DISTANCE_M = 120;
+
+const MAINLINE_CLASSES = ['standard_gauge', 'narrow_gauge', 'unknown'];
+// The rail classes a station serves, from its mode tags, else from its own class.
+function stationRailClasses(properties) {
+  const tags = inspectorTags(properties);
+  const classes = [];
+  if (tags.subway === 'yes') classes.push('subway');
+  if (tags.train === 'yes') classes.push(...MAINLINE_CLASSES);
+  if (tags.light_rail === 'yes') classes.push('light_rail');
+  if (tags.tram === 'yes' || tags.railway === 'tram_stop') classes.push('tram');
+  if (tags.monorail === 'yes') classes.push('monorail');
+  if (tags.funicular === 'yes') classes.push('funicular');
+  if (classes.length) return classes;
+  return properties?.class === 'subway_station' ? ['subway', 'light_rail'] : MAINLINE_CLASSES;
+}
+
+function isRailStation(properties, lineClass) {
+  if (properties?.subtype !== 'transit') return false;
+  const serves = !lineClass || stationRailClasses(properties).includes(lineClass);
+  if (RAIL_STATION_CLASSES.includes(properties.class)) return serves;
+  if (!STREET_RAIL_CLASSES.includes(lineClass) || !['stop', 'stop_position', 'platform'].includes(properties.class)) return false;
+  const tags = inspectorTags(properties);
+  return tags.tram === 'yes' || tags.light_rail === 'yes' || tags.railway === 'tram_stop';
+}
+
+// A station counts as on a line when the line passes within STATION_DISTANCE_M and no other line of the same kind
+// passes clearly closer: parallel lines a block apart would otherwise share every station.
+const STATION_TIE_M = 40;
+
+// Stations near the loaded track of a line, ordered along the line's main direction.
+function lineStations(lineSegments, lineClass, loadedSegments = [], lineName = '') {
+  const paths = lineSegments.flatMap(segment => geometryPaths(segment.geometry)).filter(path => path.length);
+  if (!paths.length) return { stations: [], order: '' };
+  const points = paths.flat();
+  const [minX, maxX] = [Math.min(...points.map(p => p[0])), Math.max(...points.map(p => p[0]))];
+  const [minY, maxY] = [Math.min(...points.map(p => p[1])), Math.max(...points.map(p => p[1]))];
+  const pad = 0.002;
+  const best = new Map();
+  for (const station of inspectorLoaded('base', 'infrastructure')) {
+    if (!isRailStation(station.properties, lineClass)) continue;
+    const anchor = geometryAnchor(station.geometry);
+    if (!anchor || anchor[0] < minX - pad || anchor[0] > maxX + pad || anchor[1] < minY - pad || anchor[1] > maxY + pad) continue;
+    const distance = Math.min(...paths.map(path => metersToPath(anchor, path)));
+    if (distance > STATION_DISTANCE_M) continue;
+    const served = stationRailClasses(station.properties);
+    const rival = loadedSegments.filter(segment => segment.properties?.subtype === 'rail' && served.includes(segment.properties.class) && englishName(segment.properties) && englishName(segment.properties) !== lineName)
+      .flatMap(segment => geometryPaths(segment.geometry)).filter(path => path.length).reduce((nearest, path) => Math.min(nearest, metersToPath(anchor, path)), Infinity);
+    if (distance > rival + STATION_TIE_M) continue;
+    const key = englishName(station.properties) || inspectorFeatureId(station);
+    if (!best.has(key) || best.get(key).distance > distance) best.set(key, { feature: station, anchor, distance });
+  }
+  const tall = (maxY - minY) * 110540 > (maxX - minX) * 111320 * Math.cos((minY + maxY) / 2 * Math.PI / 180);
+  const stations = [...best.values()].sort((a, b) => tall ? b.anchor[1] - a.anchor[1] : a.anchor[0] - b.anchor[0]);
+  return { stations, order: tall ? 'north to south' : 'west to east' };
+}
+
+const mostCommon = values => {
+  const counts = new Map();
+  values.filter(Boolean).forEach(value => counts.set(value, (counts.get(value) || 0) + 1));
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(entry => entry[0]);
+};
+
+const accessWords = { hgv: 'trucks', motor_vehicle: 'motor vehicles', vehicle: 'vehicles', foot: 'people on foot', bicycle: 'bicycles', bus: 'buses', hov: 'car pools', psv: 'public transport', at_destination: 'local access only', to_deliver: 'deliveries', as_private: 'private use', as_customer: 'customers', as_employee: 'employees', as_permitted: 'permit holders' };
+function describeAccessRule(rule) {
+  const when = rule?.when || {};
+  const who = [...placeList(when.mode), ...placeList(when.using), ...placeList(when.recognized)].filter(item => typeof item === 'string').map(item => accessWords[item] || humanize(item.replace(/^as_/, '')).toLowerCase());
+  const parts = [`${humanize(rule?.access_type || 'rule')}${who.length ? ` for ${who.join(', ')}` : ''}`];
+  if (when.heading) parts.push(`${when.heading} direction`);
+  if (when.during) parts.push(String(when.during));
+  if (!ruleCoversAll(rule)) parts.push(inspectorRangeText(rule.between));
+  return parts.join(' · ');
+}
+
+function renderSegmentInspector(properties, feature, content) {
   const kind = properties.subtype || 'transportation';
+  const isRail = kind === 'rail', isRoad = kind === 'road';
+  const noun = isRail ? 'line' : isRoad ? 'road' : 'route';
   const summary = inspectorElement('div', 'place-summary');
   summary.append(inspectorElement('span', 'place-summary-label', humanize(kind).toUpperCase()));
   if (properties.class) summary.append(inspectorElement('strong', 'place-summary-category', humanize(properties.class)));
   if (properties.subclass) summary.append(inspectorElement('span', 'place-status', humanize(properties.subclass)));
   content.append(summary);
 
-  const line = inspectorSection(content, kind === 'rail' ? 'Rail line & route' : kind === 'road' ? 'Road & route' : 'Line & route');
   const names = parseProperty(properties.names) || {};
-  inspectorFact(line, 'Line name', englishName(properties) || names.primary);
+  const name = englishName(properties) || names.primary || '';
+  const line = inspectorSection(content, isRail ? 'Rail line & route' : isRoad ? 'Road & route' : 'Line & route');
+  const note = (isRail ? railClassNotes : isRoad ? roadClassNotes : {})[properties.class];
+  if (note) line.append(inspectorElement('p', 'feature-description', note));
+  inspectorFact(line, isRail ? 'Line name' : 'Name', name);
+  const otherNames = placeList(names.rules).filter(rule => rule?.value && rule.value !== name).map(rule => `${rule.value}${rule.variant && rule.variant !== 'common' ? ` (${humanize(rule.variant).toLowerCase()})` : ''}`);
+  inspectorFact(line, 'Also called', [...new Set(otherNames)].join(' · '));
   inspectorFact(line, 'Mode', humanize(kind));
   inspectorFact(line, 'Class', properties.class && humanize(properties.class));
   const routes = placeList(properties.routes).filter(route => route && typeof route === 'object');
   routes.forEach(route => {
     const card = inspectorElement('div', 'feature-route-card');
     card.append(inspectorElement('strong', '', route.name || route.ref || 'Route'));
-    const meta = [route.ref && route.name ? route.ref : '', route.network && humanize(route.network), route.symbol].filter(Boolean);
+    const meta = [route.ref && route.name ? `Route ${route.ref}` : '', route.network && route.network.replace(/^([A-Z]{2}):/, '$1 · ')].filter(Boolean);
     if (meta.length) card.append(inspectorElement('span', '', meta.join(' · ')));
+    if (/^Q\d+$/.test(route.wikidata || '')) inspectorLink(card, 'feature-source-link', `https://www.wikidata.org/wiki/${route.wikidata}`, 'About this route on Wikidata ↗');
     line.append(card);
   });
-  if (!names.primary && !properties['@name'] && !routes.length) line.append(inspectorElement('p', 'place-detail-empty', 'No line or route name is included in this tile.'));
+  if (!name && !routes.length) line.append(inspectorElement('p', 'place-detail-empty', `No ${noun} or route name is included in this tile.`));
+
+  // Where it runs: level, tunnels and bridges, surface, width, speed and access.
+  const where = inspectorSection(content, 'Where it runs');
+  const levels = placeList(properties.level_rules).filter(rule => rule && rule.value !== undefined);
+  if (levels.length) levels.forEach(rule => inspectorFact(where, 'Level', `${levelText(rule.value)}${ruleCoversAll(rule) ? '' : ` · ${inspectorRangeText(rule.between)}`}`));
+  else inspectorFact(where, 'Level', 'Street level');
+  const flags = inspectorFlags(properties.rail_flags, properties.road_flags);
+  for (const [flag, rules] of flags) {
+    if (segmentStatusFlags.includes(flag)) continue;
+    inspectorFact(where, segmentFlagLabels[flag] || humanize(flag.replace(/^is_/, '')), flagExtent(rules));
+  }
+  placeList(properties.subclass_rules).filter(rule => rule?.value && !ruleCoversAll(rule)).forEach(rule => inspectorFact(where, humanize(rule.value), inspectorRangeText(rule.between)));
+  placeList(properties.road_surface).forEach(rule => {
+    const value = typeof rule === 'string' ? rule : rule?.value;
+    if (value && value !== 'unknown') inspectorFact(where, 'Surface', `${humanize(value)}${typeof rule === 'object' && !ruleCoversAll(rule) ? ` · ${inspectorRangeText(rule.between)}` : ''}`);
+  });
+  placeList(properties.width_rules).forEach(rule => {
+    if (numberOrNull(rule?.value) !== null) inspectorFact(where, 'Width', `${rule.value} m${ruleCoversAll(rule) ? '' : ` · ${inspectorRangeText(rule.between)}`}`);
+  });
+  placeList(properties.speed_limits).forEach(rule => {
+    const max = rule?.max_speed, min = rule?.min_speed;
+    const text = [max?.value !== undefined ? `${max.value} ${max.unit || ''}`.trim() : '', min?.value !== undefined ? `minimum ${min.value} ${min.unit || ''}`.trim() : ''].filter(Boolean).join(', ');
+    const when = [rule?.when?.heading && `${rule.when.heading} direction`, rule?.when?.during, !ruleCoversAll(rule) && inspectorRangeText(rule.between)].filter(Boolean).join(' · ');
+    if (text) inspectorFact(where, 'Speed limit', when ? `${text} · ${when}` : text);
+  });
+  const access = placeList(properties.access_restrictions).filter(rule => rule && typeof rule === 'object');
+  const oneWay = access.find(rule => rule.access_type === 'denied' && rule.when?.heading && Object.keys(rule.when).length === 1 && ruleCoversAll(rule));
+  if (oneWay) inspectorFact(where, 'Direction', `One-way (${oneWay.when.heading === 'backward' ? 'forward' : 'backward'} only)`);
+  access.filter(rule => rule !== oneWay).forEach(rule => inspectorFact(where, 'Access', describeAccessRule(rule)));
+  const destinations = [...new Set(placeList(properties.destinations).flatMap(item => placeList(item?.labels)).map(label => label?.value).filter(Boolean))];
+  if (destinations.length) {
+    where.append(inspectorElement('div', 'place-detail-label', 'Signposted toward'));
+    inspectorChips(where, destinations.slice(0, 16));
+  }
+
+  // The network around it, read from tiles loaded in the map.
+  const loadedSegments = inspectorUnique(inspectorLoaded('transportation', 'segment'));
+  const selfId = inspectorFeatureId(feature) ?? properties.id;
+  const lineSegments = isRail && name ? loadedSegments.filter(segment => segment.properties?.subtype === 'rail' && englishName(segment.properties) === name) : [];
+  if (!lineSegments.some(segment => inspectorFeatureId(segment) === selfId) && feature?.geometry) lineSegments.push(feature);
+  const byConnector = connectorSegments(loadedSegments.some(segment => inspectorFeatureId(segment) === selfId) ? loadedSegments : [...loadedSegments, { properties }]);
+  if (isRail) {
+    const network = inspectorSection(content, 'On the network');
+    network.append(inspectorElement('p', 'feature-section-intro', 'Read from the map data loaded around this view. Pan along the line to see more of it.'));
+    const { stations, order } = lineStations(lineSegments, properties.class, loadedSegments, name);
+    const stationTags = stations.map(item => inspectorTags(item.feature.properties));
+    inspectorFact(network, 'Network', mostCommon(stationTags.map(tags => tags.network))[0]);
+    inspectorFact(network, 'Operator', mostCommon(stationTags.map(tags => tags.operator))[0]);
+    const lineIds = new Set(lineSegments.map(inspectorFeatureId));
+    const meeting = new Map();
+    for (const segment of lineSegments) {
+      for (const item of placeList(segment.properties?.connectors)) {
+        for (const other of byConnector.get(item?.connector_id) || []) {
+          const otherName = englishName(other.properties);
+          if (lineIds.has(inspectorFeatureId(other)) || other.properties?.subtype !== 'rail' || !otherName || otherName === name) continue;
+          if (!meeting.has(otherName)) meeting.set(otherName, other);
+        }
+      }
+    }
+    if (meeting.size) {
+      network.append(inspectorElement('div', 'place-detail-label', 'Joins or branches to'));
+      for (const [otherName, other] of meeting) inspectorButton(network, otherName, humanize(other.properties?.class || 'rail'), () => showInspector(other));
+    }
+    network.append(inspectorElement('div', 'place-detail-label', stations.length ? `Stations near it in view (${stations.length}, ${order})` : 'Stations'));
+    if (!stations.length) network.append(inspectorElement('p', 'place-detail-empty', 'No stations are loaded near this line. Turn on the transit infrastructure layer, or zoom in, to list them.'));
+    stations.forEach(({ feature: station }) => {
+      const tags = inspectorTags(station.properties);
+      const detail = [humanize(station.properties.class), tags['railway:ref'] && `Code ${tags['railway:ref']}`, tags.wheelchair === 'yes' ? 'Step-free' : ''].filter(Boolean).join(' · ');
+      inspectorButton(network, englishName(station.properties) || 'Unnamed station', detail, () => showInspector(station));
+    });
+  }
 
   const connections = inspectorSection(content, 'Connections');
   const connectors = placeList(properties.connectors).filter(item => item && typeof item === 'object');
-  let connectorFeatures = [];
-  try { if (map?.querySourceFeatures) connectorFeatures = map.querySourceFeatures('transportation', { sourceLayer: 'connector' }); }
-  catch { /* Connector tiles may not be loaded yet. */ }
+  const connectorFeatures = inspectorLoaded('transportation', 'connector');
   if (!connectors.length) connections.append(inspectorElement('p', 'place-detail-empty', 'No connector references are included in this tile.'));
   else {
-    connections.append(inspectorElement('p', 'feature-section-intro', `${connectors.length} connection point${connectors.length === 1 ? '' : 's'} along this segment`));
+    connections.append(inspectorElement('p', 'feature-section-intro', `${connectors.length} connection point${connectors.length === 1 ? '' : 's'} along this ${noun}, and what meets there`));
     connectors.forEach((connector, index) => {
       const at = numberOrNull(connector.at);
-      const position = at === 0 ? 'Start' : at === 1 ? 'End' : at === null ? `Point ${index + 1}` : `${Math.round(at * 1000) / 10}% along line`;
+      const position = at === 0 ? 'Start' : at === 1 ? 'End' : at === null ? `Point ${index + 1}` : `${Math.round(at * 1000) / 10}% along`;
       const card = inspectorElement('div', 'feature-connector-card');
       card.append(inspectorElement('strong', '', position));
+      const others = (byConnector.get(connector.connector_id) || []).filter(other => inspectorFeatureId(other) !== selfId && other.properties !== properties);
+      const continues = name && others.some(other => englishName(other.properties) === name);
+      const labels = [...new Set(others.filter(other => !name || englishName(other.properties) !== name).map(other => segmentLabel(other.properties)))];
+      const text = [continues ? `${name} continues` : '', labels.length ? `meets ${labels.join(', ')}` : ''].filter(Boolean).join(' · ');
+      card.append(inspectorElement('span', 'feature-meets', text ? text[0].toUpperCase() + text.slice(1) : others.length ? 'Continues' : !map ? '' : at === 0 || at === 1 ? 'Dead end: nothing loaded meets here' : 'Nothing else loaded meets here'));
       if (connector.connector_id) card.append(inspectorElement('span', 'feature-ref', connector.connector_id));
-      const linked = connectorFeatures.find(feature => (feature.properties?.id || feature.id) === connector.connector_id);
+      const linked = connectorFeatures.find(item => inspectorFeatureId(item) === connector.connector_id);
       if (linked) {
         const button = inspectorElement('button', 'feature-connector-open', 'View connector ↗');
         button.type = 'button';
@@ -2355,23 +2735,12 @@ function renderSegmentInspector(properties, content) {
       connections.append(card);
     });
   }
+}
 
-  const flags = [...placeList(properties.rail_flags), ...placeList(properties.road_flags)];
-  const surfaces = placeList(properties.road_surface);
-  const speedLimits = placeList(properties.speed_limits);
-  if (flags.length || surfaces.length || speedLimits.length || properties.subclass) {
-    const conditions = inspectorSection(content, 'Travel conditions');
-    inspectorFact(conditions, 'Subclass', properties.subclass && humanize(properties.subclass));
-    flags.forEach(rule => {
-      const values = typeof rule === 'string' ? [rule] : Array.isArray(rule?.values) ? rule.values : Array.isArray(rule) ? rule : [];
-      values.filter(value => typeof value === 'string').forEach(value => inspectorFact(conditions, 'Flag', humanize(value.replace(/^is_/, ''))));
-    });
-    surfaces.forEach(rule => inspectorFact(conditions, 'Surface', typeof rule === 'string' ? humanize(rule) : rule?.value && humanize(rule.value)));
-    speedLimits.forEach(rule => {
-      const speed = rule?.max_speed;
-      if (speed?.value !== undefined) inspectorFact(conditions, 'Maximum speed', `${speed.value} ${speed.unit || ''}`.trim());
-    });
-  }
+function inspectorRelatedSegments(connectorId) {
+  if (!connectorId) return [];
+  return inspectorUnique(inspectorLoaded('transportation', 'segment'))
+    .filter(feature => placeList(feature.properties?.connectors).some(item => item?.connector_id === connectorId));
 }
 
 function renderConnectorInspector(properties, feature, content) {
@@ -2380,64 +2749,263 @@ function renderConnectorInspector(properties, feature, content) {
   summary.append(inspectorElement('strong', 'place-summary-category', 'Physical connection point'));
   content.append(summary);
   const section = inspectorSection(content, 'Connected lines');
+  section.append(inspectorElement('p', 'feature-description', 'A connector is where segments join: a junction, a switch between tracks, or a point where a road or line changes its details.'));
   const coordinates = feature.geometry?.type === 'Point' ? feature.geometry.coordinates : null;
   if (Array.isArray(coordinates) && coordinates.length >= 2) inspectorFact(section, 'Location', `${Number(coordinates[1]).toFixed(5)}°, ${Number(coordinates[0]).toFixed(5)}°`);
   const related = inspectorRelatedSegments(properties.id || feature.id);
   if (!related.length) section.append(inspectorElement('p', 'place-detail-empty', 'No connected segments are loaded in the current map tiles.'));
-  related.forEach(segment => {
-    const name = englishName(segment.properties) || humanize(segment.properties?.class || segment.properties?.subtype || 'segment');
-    const button = inspectorElement('button', 'feature-related-link');
-    button.type = 'button';
-    button.append(inspectorElement('strong', '', name));
-    button.append(inspectorElement('span', '', [segment.properties?.subtype, segment.properties?.class].filter(Boolean).map(humanize).join(' · ')));
-    button.addEventListener('click', () => showInspector(segment));
-    section.append(button);
+  else inspectorFact(section, 'Segments here', String(related.length));
+  related.forEach(segment => inspectorButton(section, segmentLabel(segment.properties),
+    [segment.properties?.subtype, segment.properties?.class].filter(Boolean).map(humanize).join(' · '), () => showInspector(segment)));
+}
+
+// ---- Source tags and links --------------------------------------------------------------------------------------
+const yesNo = value => value === 'yes' ? 'Yes' : value === 'no' ? 'No' : humanize(value);
+const wheelchairText = value => ({ yes: 'Step-free access', no: 'Not wheelchair accessible', limited: 'Partly accessible', designated: 'Designed for wheelchairs' })[value] || humanize(value);
+// OpenStreetMap tags worth reading in plain words, in the order they are shown.
+const inspectorTagFacts = [
+  ['official_name', 'Official name'], ['short_name', 'Short name'], ['alt_name', 'Also called'],
+  ['operator', 'Operator'], ['network', 'Network'], ['brand', 'Brand'], ['owner', 'Owner'],
+  ['railway:ref', 'Station code'], ['ref', 'Reference'], ['local_ref', 'Local reference'],
+  ['platforms', 'Platforms'], ['opening_hours', 'Hours'], ['start_date', 'Opened or built'],
+  ['wheelchair', 'Accessibility', wheelchairText], ['shelter', 'Shelter', yesNo], ['bench', 'Bench', yesNo],
+  ['departures_board', 'Departure board', yesNo], ['passenger_information_display', 'Live arrivals display', yesNo],
+  ['tactile_paving', 'Tactile paving', yesNo], ['lit', 'Lit at night', yesNo], ['covered', 'Covered', yesNo],
+  ['capacity', 'Capacity'], ['fee', 'Fee', yesNo], ['access', 'Access', humanize], ['location', 'Location', humanize],
+  ['level', 'Floor level'], ['ele', 'Elevation (m)'], ['material', 'Material', humanize], ['phone', 'Phone'], ['description', 'Description'],
+];
+const transitModes = [['subway', 'Subway'], ['train', 'Train'], ['light_rail', 'Light rail'], ['tram', 'Tram'], ['monorail', 'Monorail'], ['bus', 'Bus'], ['trolleybus', 'Trolleybus'], ['ferry', 'Ferry']];
+
+function inspectorTagDetails(section, tags, skip = []) {
+  let count = 0;
+  for (const [key, label, format] of inspectorTagFacts) {
+    if (skip.includes(key) || tags[key] === undefined || tags[key] === '') continue;
+    if (inspectorFact(section, label, format ? format(String(tags[key])) : String(tags[key]))) count++;
+  }
+  return count;
+}
+
+function inspectorLinks(content, properties, tags) {
+  const links = [];
+  if (/^Q\d+$/.test(properties.wikidata || '')) links.push(['Wikidata', `https://www.wikidata.org/wiki/${properties.wikidata}`]);
+  const wiki = /^([a-z-]{2,12}):(.+)$/.exec(tags.wikipedia || '');
+  if (wiki) links.push(['Wikipedia', `https://${wiki[1]}.wikipedia.org/wiki/${encodeURIComponent(wiki[2].replaceAll(' ', '_'))}`]);
+  for (const raw of [tags.website, tags['contact:website']]) {
+    try { const url = new URL(raw); if (['http:', 'https:'].includes(url.protocol)) links.push(['Website', url.href]); } catch { /* Not a link. */ }
+  }
+  if (!links.length) return;
+  const section = inspectorSection(content, 'Learn more');
+  links.forEach(([label, href]) => {
+    const link = inspectorElement('a', 'place-social-link');
+    link.href = href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.append(inspectorElement('span', 'place-social-type', label));
+    link.append(inspectorElement('span', 'place-social-url', href.replace(/^https?:\/\/(www\.)?/, '')));
+    link.append(inspectorElement('span', 'place-social-arrow', '↗'));
+    section.append(link);
   });
 }
 
+function renderInfrastructureInspector(properties, feature, content) {
+  const tags = inspectorTags(properties);
+  const isTransit = properties.subtype === 'transit';
+  const section = inspectorSection(content, isTransit ? 'Stop & service' : 'Infrastructure');
+  inspectorFact(section, 'Type', properties.class && humanize(properties.class));
+  inspectorFact(section, 'Group', properties.subtype && humanize(properties.subtype));
+  inspectorFact(section, 'Height', properties.height !== undefined && properties.height !== null ? `${properties.height} m` : null);
+  inspectorFact(section, 'Surface', properties.surface && humanize(properties.surface));
+  if (properties.level !== undefined && properties.level !== null && Number(properties.level) !== 0) inspectorFact(section, 'Level', levelText(properties.level));
+  if (isTransit) {
+    const modes = transitModes.filter(([key]) => tags[key] === 'yes').map(([, label]) => label);
+    inspectorFact(section, 'Serves', modes.join(', '));
+    const routes = String(tags.route_ref || '').split(/[;,]/).map(value => value.trim()).filter(Boolean);
+    if (routes.length) {
+      section.append(inspectorElement('div', 'place-detail-label', `Routes stopping here (${routes.length})`));
+      inspectorChips(section, routes);
+    }
+    const isStation = RAIL_STATION_CLASSES.includes(properties.class) || ['subway', 'train', 'light_rail', 'tram'].some(key => tags[key] === 'yes');
+    const anchor = geometryAnchor(feature?.geometry);
+    if (isStation && anchor) {
+      const lines = new Map();
+      for (const segment of inspectorUnique(inspectorLoaded('transportation', 'segment'))) {
+        const lineName = englishName(segment.properties);
+        if (segment.properties?.subtype !== 'rail' || !lineName || lines.has(lineName) || !stationRailClasses(properties).includes(segment.properties.class)) continue;
+        if (geometryPaths(segment.geometry).some(path => path.length && metersToPath(anchor, path) <= STATION_DISTANCE_M)) lines.set(lineName, segment);
+      }
+      if (lines.size) {
+        section.append(inspectorElement('div', 'place-detail-label', 'Lines at this station'));
+        for (const [lineName, segment] of lines) inspectorButton(section, lineName, humanize(segment.properties.class || 'rail'), () => showInspector(segment));
+      }
+    }
+    if (!routes.length && !isStation) section.append(inspectorElement('p', 'place-detail-empty', 'This stop lists no routes. Overture infrastructure has no direct link to transit lines, so only routes in the source tags appear.'));
+  }
+  const details = inspectorSection(content, 'Details');
+  if (!inspectorTagDetails(details, tags, properties.height !== undefined ? ['height'] : [])) details.append(inspectorElement('p', 'place-detail-empty', 'No further details are recorded for this feature.'));
+  inspectorLinks(content, properties, tags);
+}
+
+// ---- Buildings ------------------------------------------------------------------------------------------------
+// A click on a building part opens the whole building. Its parts, the places and addresses inside its outline, and
+// whether it stands on a construction site all come from tiles loaded in the map.
+function inspectorBuilding(feature, type, lngLat = null) {
+  const own = feature.properties || {};
+  let properties = own, pieces = feature.geometry ? [feature.geometry] : [];
+  let clickedPartId = null, parentMissing = false;
+  const buildings = inspectorLoaded('buildings', 'building');
+  if (type === 'building_part') {
+    clickedPartId = own.id ?? feature.id ?? null;
+    const parent = own.building_id ? buildings.filter(item => item.properties?.id === own.building_id) : [];
+    if (parent.length) { properties = parent[0].properties; pieces = parent.map(item => item.geometry).filter(Boolean); }
+    else parentMissing = true;
+  } else {
+    const id = own.id ?? feature.id;
+    pieces.push(...buildings.filter(item => item.properties?.id === id).map(item => item.geometry).filter(Boolean));
+  }
+  const buildingId = parentMissing ? own.building_id : properties.id ?? feature.id;
+  const parts = buildingId ? inspectorUnique(inspectorLoaded('buildings', 'building_part').filter(item => item.properties?.building_id === buildingId)).map(item => item.properties) : [];
+  if (clickedPartId !== null && !parts.some(part => part.id === clickedPartId)) parts.push(own);
+  parts.sort((a, b) => featureTop(b) - featureTop(a));
+  const inside = item => { const point = geometryAnchor(item.geometry); return point && pieces.some(piece => pointInPolygonGeometry(point, piece)); };
+  const places = pieces.length ? inspectorUnique(inspectorLoaded('places', 'place').filter(inside)) : [];
+  const addresses = pieces.length ? inspectorUnique(inspectorLoaded('addresses', 'address').filter(inside)).map(item => item.properties) : [];
+  const anchor = Array.isArray(lngLat) ? lngLat : geometryAnchor(pieces[0]);
+  const siteFeature = anchor ? inspectorLoaded('base', 'land_use').find(item => (item.properties?.subtype === 'construction' || item.properties?.class === 'construction') && pointInPolygonGeometry(anchor, item.geometry)) : null;
+  const site = siteFeature ? { name: englishName(siteFeature.properties) } : null;
+  const street = address => [address.number, address.street].filter(Boolean).join(' ');
+  const title = englishName(properties) || (parentMissing ? '' : parts.map(englishName).find(Boolean)) || street(addresses[0] || {})
+    || (properties.class ? humanize(properties.class) : properties.subtype ? `${humanize(properties.subtype)} building` : 'Building');
+  return { properties, part: type === 'building_part' ? own : null, type: parentMissing ? 'building_part' : 'building', buildingId, parts, clickedPartId, parentMissing, places, addresses, site, title };
+}
+
+function metres(value) { const n = numberOrNull(value); return n === null ? '' : `${Math.round(n * 10) / 10} m`; }
+
+function partSpan(part) {
+  if (numberOrNull(part.height) === null) return 'height not recorded';
+  const base = featureBase(part);
+  return base > 0 ? `${metres(base)} to ${metres(featureTop(part))} up` : `${metres(featureTop(part))} tall`;
+}
+
+function colourSwatch(target, colour) {
+  if (!/^#[0-9a-f]{3,8}$/i.test(String(colour || ''))) return;
+  const swatch = inspectorElement('span', 'feature-swatch');
+  swatch.style.background = colour;
+  swatch.setAttribute('aria-hidden', 'true');
+  target.append(swatch);
+}
+
+const roofFacadeFields = [['Roof shape', 'roof_shape', humanize], ['Roof height', 'roof_height', metres], ['Roof faces', 'roof_direction', value => `${value}°`],
+  ['Ridge runs', 'roof_orientation', value => value === 'across' ? 'Across the longest side' : 'Along the longest side'], ['Roof colour', 'roof_color'], ['Roof material', 'roof_material', humanize],
+  ['Facade colour', 'facade_color'], ['Facade material', 'facade_material', humanize]];
+
+function inspectorRoofFacade(target, properties) {
+  let count = 0;
+  for (const [label, key, format] of roofFacadeFields) {
+    const value = properties[key];
+    if (value === undefined || value === null || value === '') continue;
+    const row = inspectorFact(target, label, format ? format(value) : String(value));
+    if (!row) continue;
+    count++;
+    if (key.endsWith('_color')) colourSwatch(row.children[row.children.length - 1], value);
+  }
+  return count;
+}
+
+function renderBuildingInspector(info, content) {
+  const { properties, parts, clickedPartId, parentMissing } = info;
+  const summary = inspectorElement('div', 'place-summary');
+  summary.append(inspectorElement('span', 'place-summary-label', parentMissing ? 'BUILDING PART' : 'BUILDING'));
+  const use = properties.class || properties.subtype;
+  if (use) summary.append(inspectorElement('strong', 'place-summary-category', humanize(use)));
+  if (properties.subtype && properties.class && properties.subtype !== properties.class) summary.append(inspectorElement('span', 'place-status', humanize(properties.subtype)));
+  if (parts.length > 1 || (parts.length && !parentMissing)) summary.append(inspectorElement('span', 'place-status', `${parts.length} part${parts.length === 1 ? '' : 's'}`));
+  content.append(summary);
+
+  const form = inspectorSection(content, 'Function & structure');
+  if (parentMissing) form.append(inspectorElement('p', 'feature-section-intro', 'This is one part of a larger building whose main record has not loaded yet. Pan or zoom slightly to load it.'));
+  inspectorFact(form, 'Function', properties.subtype && humanize(properties.subtype));
+  if (properties.class !== properties.subtype) inspectorFact(form, 'Specific type', properties.class && humanize(properties.class));
+  const heights = parts.map(part => numberOrNull(part.height)).filter(value => value !== null);
+  const ownHeight = numberOrNull(properties.height);
+  const source = properties['@height_source'];
+  if (ownHeight !== null) inspectorFact(form, 'Height', `${metres(ownHeight)}${source ? ` · from ${source}` : ''}`);
+  else if (heights.length) inspectorFact(form, 'Height', `${metres(Math.max(...heights))} · tallest part`);
+  else inspectorFact(form, 'Height', `Not recorded · drawn at ${metres(featureTop(properties))}`);
+  const floors = numberOrNull(properties.num_floors) ?? (parts.length ? Math.max(...parts.map(part => numberOrNull(part.num_floors) ?? -1)) : -1);
+  if (floors !== null && floors >= 0) inspectorFact(form, 'Floors above ground', `${floors}${numberOrNull(properties.num_floors) === null ? ' · tallest part' : ''}`);
+  inspectorFact(form, 'Floors below ground', properties.num_floors_underground ?? '');
+  if (numberOrNull(properties.min_height) > 0) inspectorFact(form, 'Starts at', `${metres(properties.min_height)} above ground`);
+  if (numberOrNull(properties.min_floor) > 0) inspectorFact(form, 'Starts on floor', properties.min_floor);
+  if (inspectorTrue(properties.is_underground)) inspectorFact(form, 'Placement', 'Entirely underground');
+  if (!parentMissing) inspectorFact(form, 'Parts', parts.length ? `${parts.length} · listed below` : inspectorTrue(properties.has_parts) ? 'Yes · not loaded in this view' : 'One solid shape');
+  inspectorFact(form, 'Outline from', properties['@geometry_source']);
+  if (info.addresses.length) inspectorFact(form, 'Address', [...new Set(info.addresses.map(address => [address.number, address.street].filter(Boolean).join(' ')).filter(Boolean))].join(' · '));
+
+  const roof = inspectorSection(content, 'Roof & facade');
+  let roofCount = inspectorRoofFacade(roof, properties);
+  const tally = key => mostCommon(parts.map(part => part[key])).map(value => `${humanize(value)} ×${parts.filter(part => part[key] === value).length}`);
+  if (parts.length > 1) {
+    for (const [label, key] of [['Roofs across parts', 'roof_shape'], ['Facades across parts', 'facade_material']]) {
+      const values = tally(key);
+      if (!values.length) continue;
+      roof.append(inspectorElement('div', 'place-detail-label', label));
+      inspectorChips(roof, values);
+      roofCount++;
+    }
+  }
+  if (!roofCount) roof.append(inspectorElement('p', 'place-detail-empty', 'No roof or facade details are recorded.'));
+
+  if (parts.length) {
+    const list = inspectorSection(content, `Parts (${parts.length})`);
+    list.append(inspectorElement('p', 'feature-section-intro', `Pieces that make up its 3D shape, tallest first.${clickedPartId !== null ? ' The part you clicked is open.' : ''}`));
+    parts.forEach((part, index) => {
+      const selected = clickedPartId !== null && part.id === clickedPartId;
+      const card = inspectorElement('details', `feature-part${selected ? ' is-selected' : ''}`);
+      if (selected) card.open = true;
+      const head = inspectorElement('summary');
+      head.append(inspectorElement('strong', '', englishName(part) || `Part ${index + 1}${selected ? ' · you clicked this' : ''}`));
+      const meta = [partSpan(part), numberOrNull(part.num_floors) !== null && `${part.num_floors} floors`, part.roof_shape && `${humanize(part.roof_shape).toLowerCase()} roof`, part.facade_material && `${humanize(part.facade_material).toLowerCase()} facade`].filter(Boolean);
+      head.append(inspectorElement('span', '', meta.join(' · ')));
+      card.append(head);
+      const body = inspectorElement('div', 'feature-part-body');
+      if (numberOrNull(part.height) !== null) inspectorFact(body, 'Top', `${metres(part.height)} above ground`);
+      if (featureBase(part) > 0) inspectorFact(body, 'Bottom', `${metres(featureBase(part))} above ground`);
+      inspectorFact(body, 'Floors', part.num_floors ?? '');
+      inspectorFact(body, 'Floors below', part.num_floors_underground ?? '');
+      if (numberOrNull(part.min_floor) > 0) inspectorFact(body, 'Starts on floor', part.min_floor);
+      if (inspectorTrue(part.is_underground)) inspectorFact(body, 'Placement', 'Underground');
+      inspectorRoofFacade(body, part);
+      inspectorFact(body, 'Height from', part['@height_source']);
+      const record = placeList(part.sources).map(item => osmRecordUrl(item?.record_id)).find(Boolean);
+      if (record) inspectorLink(body, 'feature-source-link', record, 'Open this part on OpenStreetMap ↗');
+      card.append(body);
+      list.append(card);
+    });
+  }
+
+  if (info.places.length) {
+    const section = inspectorSection(content, `Inside (${info.places.length})`);
+    section.append(inspectorElement('p', 'feature-section-intro', 'Places whose location falls within this building’s outline.'));
+    info.places.slice(0, 20).forEach(place => {
+      const taxonomy = parseProperty(place.properties?.taxonomy) || {};
+      inspectorButton(section, englishName(place.properties) || 'Unnamed place', humanize(taxonomy.primary || place.properties?.basic_category || 'place'), () => showInspector(place));
+    });
+    if (info.places.length > 20) section.append(inspectorElement('p', 'place-detail-empty', `And ${info.places.length - 20} more.`));
+  }
+}
+
 function renderOtherInspector(type, properties, feature, parent, content) {
-  if (type === 'segment') { renderSegmentInspector(properties, content); return; }
+  if (type === 'segment') { renderSegmentInspector(properties, feature, content); return; }
   if (type === 'connector') { renderConnectorInspector(properties, feature, content); return; }
+  if (type === 'building' || type === 'building_part') { renderBuildingInspector(inspectorBuilding({ ...feature, properties }, type), content); return; }
   const summary = inspectorElement('div', 'place-summary');
   summary.append(inspectorElement('span', 'place-summary-label', humanize(type).toUpperCase()));
   const classification = properties.class || properties.subtype;
   if (classification) summary.append(inspectorElement('strong', 'place-summary-category', humanize(classification)));
   content.append(summary);
 
-  if (type === 'building' || type === 'building_part') {
-    const form = inspectorSection(content, type === 'building_part' ? 'Parent & structure' : 'Function & structure');
-    if (type === 'building_part') {
-      inspectorFact(form, 'Parent building', parseProperty(parent?.names)?.primary || properties.building_id);
-      inspectorFact(form, 'Parent function', parent?.subtype && humanize(parent.subtype));
-    } else {
-      inspectorFact(form, 'Function', properties.subtype && humanize(properties.subtype));
-      inspectorFact(form, 'Specific type', properties.class && humanize(properties.class));
-      inspectorFact(form, 'Detailed parts', properties.has_parts === undefined ? null : properties.has_parts === true || properties.has_parts === 'true' ? 'Yes' : 'No');
-    }
-    for (const [label, key, unit] of [['Height', 'height', 'm'], ['Above-ground floors', 'num_floors', ''], ['Underground floors', 'num_floors_underground', ''], ['Base height', 'min_height', 'm'], ['Start floor', 'min_floor', '']]) {
-      if (properties[key] !== undefined && properties[key] !== null) inspectorFact(form, label, `${properties[key]}${unit ? ` ${unit}` : ''}`);
-    }
-    if (properties.is_underground === true || properties.is_underground === 'true') inspectorFact(form, 'Placement', 'Entirely underground');
-    if (heightIsEstimated(properties)) inspectorFact(form, 'Drawn height', `${featureTop(properties).toFixed(1)} m · estimated`);
-    const roof = inspectorSection(content, 'Roof & facade');
-    let count = 0;
-    for (const [label, key, unit] of [['Roof shape', 'roof_shape', ''], ['Roof height', 'roof_height', ' m'], ['Roof direction', 'roof_direction', '°'], ['Roof orientation', 'roof_orientation', ''], ['Roof colour', 'roof_color', ''], ['Roof material', 'roof_material', ''], ['Facade colour', 'facade_color', ''], ['Facade material', 'facade_material', '']]) {
-      if (properties[key] !== undefined && properties[key] !== null && properties[key] !== '') count += Number(inspectorFact(roof, label, `${properties[key]}${unit}`));
-    }
-    if (!count) roof.append(inspectorElement('p', 'place-detail-empty', 'No roof or facade details are included in this tile.'));
-  } else if (type === 'infrastructure') {
-    const isTransit = properties.subtype === 'transit';
-    const section = inspectorSection(content, isTransit ? 'Stop & service' : 'Infrastructure');
-    inspectorFact(section, 'Type', properties.class && humanize(properties.class));
-    inspectorFact(section, 'Group', properties.subtype && humanize(properties.subtype));
-    inspectorFact(section, 'Height', properties.height !== undefined ? `${properties.height} m` : null);
-    inspectorFact(section, 'Surface', properties.surface && humanize(properties.surface));
-    const tags = parseProperty(properties.source_tags) || {};
-    if (isTransit) {
-      for (const [label, key] of [['Line or route', 'route_ref'], ['Stop reference', 'ref'], ['Operator', 'operator'], ['Network', 'network'], ['Local reference', 'local_ref']]) inspectorFact(section, label, tags[key]);
-      if (!tags.route_ref) section.append(inspectorElement('p', 'place-detail-empty', 'This stop has no direct line reference in the Overture infrastructure schema.'));
-    }
-  } else if (type === 'address') {
+  if (type === 'infrastructure') renderInfrastructureInspector(properties, feature, content);
+  else if (type === 'address') {
     const section = inspectorSection(content, 'Postal address');
     const street = [properties.number, properties.street].filter(Boolean).join(' ');
     inspectorFact(section, 'Street address', street);
@@ -2457,9 +3025,10 @@ function renderOtherInspector(type, properties, feature, parent, content) {
     inspectorFact(section, 'Parent division', properties.parent_division_id || properties.division_id);
     const sides = placeList(properties.division_ids);
     if (sides.length) { inspectorFact(section, 'Left division', sides[0]); inspectorFact(section, 'Right division', sides[1]); }
-    if (properties.is_disputed === true || properties.is_disputed === 'true') inspectorFact(section, 'Boundary', 'Disputed or approximate');
-    if (properties.is_land === true || properties.is_land === 'true') inspectorFact(section, 'Extent', 'Land area');
-    if (properties.is_territorial === true || properties.is_territorial === 'true') inspectorFact(section, 'Extent', 'Territorial area');
+    if (inspectorTrue(properties.is_disputed)) inspectorFact(section, 'Boundary', 'Disputed or approximate');
+    if (inspectorTrue(properties.is_land)) inspectorFact(section, 'Extent', 'Land area');
+    if (inspectorTrue(properties.is_territorial)) inspectorFact(section, 'Extent', 'Territorial area');
+    inspectorLinks(content, properties, {});
   } else {
     const section = inspectorSection(content, type === 'bathymetry' ? 'Underwater terrain' : type === 'water' ? 'Water feature' : type === 'land_cover' ? 'Surface cover' : type === 'land_use' ? 'Land use' : 'Land & terrain');
     inspectorFact(section, 'Type', properties.subtype && humanize(properties.subtype));
@@ -2469,35 +3038,39 @@ function renderOtherInspector(type, properties, feature, parent, content) {
     inspectorFact(section, 'Depth', properties.depth !== undefined ? `${properties.depth} m` : null);
     inspectorFact(section, 'Elevation', properties.elevation !== undefined ? `${properties.elevation} m` : null);
     inspectorFact(section, 'Surface', properties.surface && humanize(properties.surface));
-    if (properties.is_intermittent !== undefined) inspectorFact(section, 'Intermittent', properties.is_intermittent === true || properties.is_intermittent === 'true' ? 'Yes' : 'No');
-    if (properties.is_salt !== undefined) inspectorFact(section, 'Salt water', properties.is_salt === true || properties.is_salt === 'true' ? 'Yes' : 'No');
+    if (properties.level !== undefined && properties.level !== null && Number(properties.level) !== 0) inspectorFact(section, 'Level', levelText(properties.level));
+    if (properties.is_intermittent !== undefined) inspectorFact(section, 'Intermittent', inspectorTrue(properties.is_intermittent) ? 'Yes' : 'No');
+    if (properties.is_salt !== undefined) inspectorFact(section, 'Salt water', inspectorTrue(properties.is_salt) ? 'Yes' : 'No');
+    const tags = inspectorTags(properties);
+    inspectorTagDetails(section, tags, ['level']);
+    inspectorLinks(content, properties, tags);
   }
 }
 
-function showInspector(feature) {
-  const properties = feature.properties || {};
-  const type = properties.__overture_type || feature.sourceLayer || feature.layer?.['source-layer'] || 'feature';
-  const parent = type === 'building_part' && properties.building_id && map
-    ? map.querySourceFeatures('buildings', { sourceLayer: 'building' }).find(item => item.properties?.id === properties.building_id)?.properties
-    : null;
-  const rawName = parseProperty(properties.names);
-  const parentName = parseProperty(parent?.names)?.primary;
+function showInspector(feature, lngLat = null) {
+  let properties = feature.properties || {};
+  let type = properties.__overture_type || feature.sourceLayer || feature.__inspectorLayer || feature.layer?.['source-layer'] || 'feature';
+  const building = type === 'building' || type === 'building_part' ? inspectorBuilding(feature, type, lngLat) : null;
+  if (building) { properties = building.properties; type = building.type; }
   const addressName = type === 'address' ? [properties.number, properties.street].filter(Boolean).join(' ') : '';
   const routeName = type === 'segment' ? placeList(properties.routes).find(route => route?.name)?.name : '';
   const fallbackName = humanize(properties.class || properties.subtype || type);
-  const name = englishName(properties) || routeName || addressName || parentName || properties.name || parent?.class || parent?.subtype || fallbackName;
+  const name = building?.title || englishName(properties) || routeName || addressName || properties.name || fallbackName;
   document.getElementById('inspector-type').textContent = `${feature.source === 'place-results' ? 'places' : feature.source || 'OVERTURE'} / ${type}`.toUpperCase();
   document.getElementById('inspector-title').textContent = name;
   const content = document.getElementById('inspector-content');
   content.replaceChildren();
   content.scrollTop = 0;
   document.getElementById('inspector').classList.add('place-inspector');
+  const status = featureStatus(type, properties, { site: building?.site });
+  if (status) inspectorStatusBanner(content, status);
   if (type === 'place') renderPlaceInspector(properties, content);
-  else renderOtherInspector(type, properties, feature, parent, content);
+  else if (building) renderBuildingInspector(building, content);
+  else renderOtherInspector(type, properties, feature, null, content);
   if (type !== 'place') inspectorSources(properties, content);
-  inspectorAllFields(properties, feature, content);
+  inspectorAllFields(properties, building && !building.parentMissing ? { id: building.buildingId } : feature, content);
   const note = document.createElement('p'); note.className = 'detail-note';
-  note.textContent = 'Tile geometry and fields can be simplified at lower zooms. Zoom closer to inspect more detail.';
+  note.textContent = 'Related features (parts, stations, connections) come from the map data loaded around this view. Zoom closer for more detail.';
   content.append(note);
   document.getElementById('inspector').classList.remove('hidden');
 }
@@ -3537,7 +4110,7 @@ async function main() {
   map.on('click', event => {
     const layerIds = ['places', 'facility-points', 'facility-lines', 'facility-areas', 'building-part-shaped-pick', 'building-shaped-pick', 'building-part-shaped-walls', 'building-shaped-walls', 'building-part-extrusions', 'building-extrusions', 'building-part-footprints', 'building-footprints', 'connectors', 'rail', 'roads', 'ferries', 'addresses', 'division-areas', 'division-boundaries', 'water-points', 'waterway-labels', 'water-body-labels', 'water-lines', 'water-fill', 'bathymetry', 'land-points', 'land-lines', 'land-detail-labels', 'land-use-points', 'land-use-lines', 'land-use', 'land-cover'].filter(id => map.getLayer(id));
     const hits = map.queryRenderedFeatures(event.point, { layers: layerIds });
-    if (hits.length) showInspector(hits[0]);
+    if (hits.length) showInspector(hits[0], [event.lngLat.lng, event.lngLat.lat]);
   });
   map.on('mousemove', event => {
     const hits = map.queryRenderedFeatures(event.point, { layers: ['places', 'building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick', 'roads', 'rail', 'water-points', 'water-lines', 'connectors', 'facility-points'].filter(id => map.getLayer(id)) });

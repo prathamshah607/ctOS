@@ -93,13 +93,15 @@ test('every field the map style reads exists in the tiles', () => {
 test('fields the app reads in JavaScript exist in the tiles', () => {
   // Reads outside the map style: inspectors, legends, roof meshes, place search and region measurement.
   const reads = {
-    'transportation/segment': ['class', 'subtype', 'subclass', 'speed_limits', 'road_surface', 'road_flags', 'connectors', 'routes', 'names'],
-    'buildings/building': ['subtype', 'class', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'roof_orientation', 'roof_color', 'roof_material', 'facade_color', 'facade_material', 'has_parts', 'is_underground'],
-    'buildings/building_part': ['building_id', 'height', 'min_height', 'roof_shape', 'roof_height', 'roof_direction'],
+    'transportation/segment': ['class', 'subtype', 'subclass', 'speed_limits', 'road_surface', 'road_flags', 'connectors', 'routes', 'names', 'rail_flags', 'level_rules', 'subclass_rules', 'width_rules', 'access_restrictions', 'destinations'],
+    'buildings/building': ['subtype', 'class', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'roof_orientation', 'roof_color', 'roof_material', 'facade_color', 'facade_material', 'has_parts', 'is_underground', 'num_floors_underground', '@height_source', '@geometry_source', 'names'],
+    'buildings/building_part': ['building_id', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'facade_material', 'facade_color', '@height_source', 'names'],
     'places/place': ['taxonomy', 'basic_category', 'operating_status', 'confidence', 'brand', 'names', 'addresses', 'websites', 'socials', 'phones', 'emails'],
     'divisions/division_area': ['division_id', 'subtype', 'class'],
-    'base/infrastructure': ['subtype', 'class', 'source_tags'],
-    'base/land_use': ['subtype', 'class'],
+    'base/infrastructure': ['subtype', 'class', 'source_tags', 'level', 'height', 'wikidata'],
+    'transportation/connector': ['id'],
+    'addresses/address': ['number', 'street'],
+    'base/land_use': ['subtype', 'class', 'source_tags', 'wikidata'],
     'base/land_cover': ['subtype'],
   };
   const problems = [];
@@ -160,6 +162,11 @@ test('roads: every surface, flag, subclass and class is classified', () => {
 
 test('rail: every class is filed under railways or transit lines', () => {
   assertPartition('railClass', { railwayClasses: plain('railwayClasses'), transitRailClasses: plain('transitRailClasses') });
+});
+
+test('inspector: every rail and road class has a plain-language note', () => {
+  assert.deepEqual(Object.keys(plain('railClassNotes')).sort(), [...schema.railClass].sort(), 'railClassNotes must describe exactly the published rail classes');
+  assert.deepEqual(Object.keys(plain('roadClassNotes')).sort(), [...schema.roadClass].sort(), 'roadClassNotes must describe exactly the published road classes');
 });
 
 test('roofs: every shape is either meshed or deliberately left flat', () => {

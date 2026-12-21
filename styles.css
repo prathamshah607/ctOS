@@ -519,3 +519,21 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .layer-master-actions button{padding:8px 10px;background:#161616;border:1px solid #666;color:#eee;font-size:10px;cursor:pointer}
 .layer-master-actions button:hover{border-color:#e7ef1d}
 @media(max-width:760px){.layer-master-actions button{min-height:40px}.layer-switch{padding-left:14px}.layer-switch input{width:18px;height:18px}}
+.sidebar-footer{flex-wrap:wrap}.sidebar-links{flex-basis:100%;display:flex;gap:14px}.sidebar-links a{color:#aaa;text-decoration:none}.sidebar-links a:hover{color:#e7ef1d}
+.feature-status-banner{display:flex;flex-direction:column;gap:5px;margin:16px 0 0;padding:13px 14px;border:2px solid #ffcc00;background:repeating-linear-gradient(135deg,#2a2400 0 12px,#1a1700 12px 24px);color:#fff}
+.feature-status-title{color:#ffd60a;font-size:15px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;line-height:1.2}
+.feature-status-title:before{content:'⚠ '}
+.feature-status-detail{color:#f3eccb;font-size:11px;line-height:1.5}
+.feature-status-banner.is-abandoned{border-color:#999;background:#1c1c1c}.feature-status-banner.is-abandoned .feature-status-title{color:#ddd}.feature-status-banner.is-abandoned .feature-status-title:before{content:''}
+.feature-description{margin:0 0 12px;color:#d6d6d6;font-size:11px;line-height:1.55}
+.feature-meets{color:#ddd!important}
+.feature-source-link{display:inline-block;margin-top:7px;color:#e7ef1d;font-size:10px;text-decoration:none}.feature-source-link:hover,.feature-source-link:focus-visible{text-decoration:underline}
+.feature-swatch{display:inline-block;width:11px;height:11px;margin-left:7px;border:1px solid #777;vertical-align:-1px}
+.feature-part{border:1px solid #414141;background:#151515}.feature-part+.feature-part{margin-top:6px}
+.feature-part.is-selected{border-color:#e7ef1d}
+.feature-part>summary{cursor:pointer;padding:10px 11px;list-style:none}.feature-part>summary::-webkit-details-marker{display:none}
+.feature-part>summary strong{display:block;color:#f3f3f3;font-size:11px;font-weight:600;line-height:1.4}
+.feature-part>summary strong:before{content:'▸ ';color:#e7ef1d}.feature-part[open]>summary strong:before{content:'▾ '}
+.feature-part>summary span{display:block;margin-top:3px;color:#aaa;font-size:10px;line-height:1.45}
+.feature-part-body{padding:2px 11px 11px;border-top:1px solid #303030}.feature-part-body .feature-fact:first-of-type{padding-top:8px}
+.place-detail-section>.feature-related-link{margin-top:7px}.place-detail-section>.place-detail-label+.feature-related-link{margin-top:0}
