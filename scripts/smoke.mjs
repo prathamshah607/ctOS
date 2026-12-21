@@ -54,7 +54,7 @@ socket.onmessage = ({ data }) => {
   if (message.method === 'Runtime.exceptionThrown') messages.push(`exception: ${message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text}`);
   if (process.env.SMOKE_VERBOSE && message.method === 'Network.loadingFailed') messages.push(`netfail: ${message.params.errorText} ${message.params.blockedReason || ''} ${message.params.corsErrorStatus?.corsError || ''}`);
   if (message.method === 'Network.responseReceived') {
-    const hit = message.params.response.url.match(/\/tiles\/([^/]+)\/([a-z_]+)\.pmtiles/);
+    const hit = message.params.response.url.match(/\/(\d{4}-\d{2}-\d{2}\.\d+)\/([a-z_]+)\.pmtiles/);
     if (hit && hit[1] !== release) otherReleases.add(hit[1]);
     if (hit && hit[1] === release && message.params.response.status >= 200 && message.params.response.status < 300) tileHits.set(hit[2], (tileHits.get(hit[2]) || 0) + 1);
   }

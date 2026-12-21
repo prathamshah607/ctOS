@@ -34,7 +34,7 @@ process.on('uncaughtException', error => {
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const check = process.argv.includes('--check');
-const TILE_ROOT = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles';
+const TILE_ROOT = 'https://tiles.overturemaps.org';
 const THEMES = ['base', 'buildings', 'transportation', 'divisions', 'places', 'addresses'];
 const LIBS = {
   // MapLibre 6 loads dist/maplibre-gl-worker.mjs from beside the main file at runtime; it must ship with it.

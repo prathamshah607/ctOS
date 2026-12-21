@@ -4,7 +4,7 @@ import { geocoder, normalizeQuery } from './geocoder.mjs';
 // Moved forward by scripts/update.mjs, and only after the weekly gates pass. See startRelease().
 const VETTED_RELEASE = '2026-12-16.0';
 const LEGACY_RELEASE_CACHE_KEY = 'groundwork-overture-release';
-const TILE_ROOT = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles';
+const TILE_ROOT = 'https://tiles.overturemaps.org';
 const GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
 const FONT = ['Noto Sans Regular'];
 const TAXONOMY_CSV = './taxonomy.csv';
@@ -4493,7 +4493,8 @@ async function releaseHasTiles(release) {
   const response = await fetch(`${TILE_ROOT}/${release}/base.pmtiles`, { headers: { Range: 'bytes=0-0' }, credentials: 'omit', signal: AbortSignal.timeout(4000) });
   await response.body?.cancel();
   if (response.ok) return true;
-  if (response.status === 403 || response.status === 404) return false;
+  // S3 answers 403 or 404 for a removed release; Overture's CDN answers 404, or 410 Gone for long-removed ones.
+  if (response.status === 403 || response.status === 404 || response.status === 410) return false;
   throw new Error(`Tile probe returned HTTP ${response.status}`);
 }
 
@@ -4517,9 +4518,11 @@ function setStatus(text, visible = true) {
 }
 
 // ---- Persistent tile cache -------------------------------------------------
-// Overture's S3 bucket sends no Cache-Control header, so browsers rarely reuse its byte-range responses.
+// Overture's tile host sends no Cache-Control header, so browsers rarely reuse its byte-range responses.
 // This PMTiles source keeps every range it downloads (headers, directories, tile bytes) in the Cache API.
-const TILE_CACHE_NAME = 'groundwork-pmtiles-v1';
+// v1 held ranges from the raw S3 bucket, keyed by its URLs, which nothing reads any more: it is deleted at startup.
+const TILE_CACHE_NAME = 'groundwork-pmtiles-v2';
+const STALE_TILE_CACHES = ['groundwork-pmtiles-v1'];
 const TILE_CACHE_MAX_ENTRIES = 5000;
 const TILE_CACHE_TRIM_TO = 4000;
 const TILE_FETCH_RETRIES = 3;
@@ -4747,6 +4750,7 @@ async function main() {
   releaseDate.textContent = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${releaseDay}T00:00:00Z`));
   const protocol = new globalThis.pmtiles.Protocol();
   registerPmtilesArchives(protocol, release);
+  for (const name of STALE_TILE_CACHES) void globalThis.caches?.delete(name).catch(() => {});
   maplibregl.addProtocol('pmtiles', protocol.tile);
   map = new maplibregl.Map({
     container: 'map',
