@@ -37,6 +37,7 @@
               <li><a href="#landuse">Land use</a></li>
               <li><a href="#regions">Regions</a></li>
               <li><a href="#transportation">Transportation</a></li>
+              <li><a href="#transit">Transit view</a></li>
               <li><a href="#infrastructure">Infrastructure</a></li>
               <li><a href="#places">Places discovery</a></li>
               <li><a href="#topography">Topography</a></li>
@@ -168,6 +169,17 @@
           <li><strong>Other networks</strong>: road names, ferry routes and road connectors.</li>
         </ul>
         <p><span class="ui">Colour roads by speed, surface… →</span> recolours roads by road class, speed limit, surface (paved, unpaved and so on) or by whether they are a bridge, tunnel or ramp. The legend says how much of the road network in view actually records that detail, because speed limits and surfaces are only mapped in some places.</p>
+
+        <h3 id="transit">Transit view</h3>
+        <p>The <span class="ui">Transit view →</span> tile is a view rather than a layer. While its panel is open, the map shows only transit: rail and metro lines each in their own colour, stations, bus stops, ferry routes, main roads and water. Your other layers are paused, and come back exactly as you left them when you close the panel or press <span class="ui">Exit</span>.</p>
+        <ul>
+          <li><strong>Lines in view</strong> are grouped into metro, rail, light rail and tram, monorail, funicular and ferry. Pick one, in the list or on the map, to fade everything else and list its stations in order, with the lines you can change to at each. Pick it again to see all lines.</li>
+          <li><strong>Stations</strong> with a white centre are on one line; larger ones with a dark ring are interchanges. Click one to see its details and the lines that stop there.</li>
+          <li><strong>Bus routes in view</strong> lists the route numbers that bus stops record. Pick a route to highlight its stops.</li>
+        </ul>
+        <div class="callout">
+          <p>The map data names each piece of track but has no routes or line colours. ctOS groups track by its name, so "Western Railway (Slow)" and "(Fast)" become one line, and a train service that runs over several named tracks appears as several lines. Colours come from station tags where the data has them; otherwise ctOS picks one. Bus stops are listed by route, but the data has no bus route paths, so routes can't be drawn as lines. Everything comes from the data loaded around your view: pan or zoom out to load more of a line.</p>
+        </div>
 
         <h3 id="infrastructure">Infrastructure</h3>
         <p>Street furniture and structures: benches, bridges, towers, power lines, transit stops, barriers, piers, airports and more. Tick the groups you want, then use <span class="ui">Filter by type →</span> to pick individual types such as ATMs, bollards, street lamps or fire hydrants. The type list shows how many of each are in your current view.</p>

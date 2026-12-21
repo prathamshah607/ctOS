@@ -537,3 +537,43 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .feature-part>summary span{display:block;margin-top:3px;color:#aaa;font-size:10px;line-height:1.45}
 .feature-part-body{padding:2px 11px 11px;border-top:1px solid #303030}.feature-part-body .feature-fact:first-of-type{padding-top:8px}
 .place-detail-section>.feature-related-link{margin-top:7px}.place-detail-section>.place-detail-label+.feature-related-link{margin-top:0}
+
+/* Transit view: a tile that opens a view of transit on its own, and the panel that lists its lines. */
+.transit-glyph{display:flex;flex-direction:column;justify-content:center;gap:3px;padding:0 6px 0 12px}
+.transit-glyph i{display:block;width:15px;height:3px;background:#e5484d}.transit-glyph i:nth-child(2){background:#3e7bfa;width:11px}.transit-glyph i:nth-child(3){background:#30a46c;width:13px}
+.transit-entry .card-count.on{background:#e7ef1d;border-color:#e7ef1d;color:#080808;font-weight:700}
+.transit-paused{display:none;align-items:center;gap:10px;margin:0 0 9px;padding:9px 10px;border:1px solid #e7ef1d;background:#1b1d05;color:#eee;font-size:10px;line-height:1.45}
+.transit-paused span{flex:1}
+.transit-paused button{flex:none;padding:6px 10px;background:#e7ef1d;border:0;color:#080808;font-size:10px;font-weight:700;cursor:pointer}
+.app-shell.transit-view .transit-paused{display:flex}
+.app-shell.transit-view #layer-controls>.layer-card:not(.transit-entry){opacity:.45}
+.app-shell.transit-view .transit-entry{border-color:#e7ef1d}
+.transit-summary{display:flex;flex-direction:column;gap:4px;margin-top:12px;padding:9px 10px;border:1px solid #666;background:#101010;font-size:10px;color:#aaa}
+.transit-summary strong{color:#eee;font-size:11px;font-weight:600}
+.transit-mode+.transit-mode{margin-top:14px}
+.transit-mode h4{display:flex;justify-content:space-between;margin:0 0 4px;color:#e7ef1d;font-size:9px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.transit-mode h4 span{color:#888;font-weight:500}
+.transit-line{display:grid;grid-template-columns:16px 1fr auto;align-items:center;gap:9px;width:100%;padding:8px 4px;background:none;border:0;border-bottom:1px solid #2a2a2a;color:#ddd;font-size:11px;text-align:left;cursor:pointer}
+.transit-line:hover{background:#161616}
+.transit-line.active{background:#1b1d05;box-shadow:inset 2px 0 #e7ef1d;color:#fff}
+.transit-swatch{display:block;width:16px;height:5px;background:var(--line-color)}
+.transit-swatch.ferry{height:0;background:none;border-top:3px dashed var(--line-color)}
+.transit-line-name{min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.transit-line-meta{color:#999;font-size:9px;white-space:nowrap}
+.transit-line-detail{padding:6px 4px 12px 29px;border-bottom:1px solid #2a2a2a;background:#0f0f0f}
+.transit-fact{display:grid;grid-template-columns:82px 1fr;gap:8px;padding:5px 0;border-bottom:1px solid #222;font-size:10px}
+.transit-fact span{color:#999}.transit-fact strong{color:#eee;font-weight:500;overflow-wrap:anywhere}
+.transit-stations-head{margin:12px 0 5px;color:#e7ef1d;font-size:9px;letter-spacing:.08em;text-transform:uppercase}
+.transit-station{display:block;width:100%;padding:6px 0 6px 13px;background:none;border:0;border-left:2px solid #444;color:#eee;text-align:left;cursor:pointer;position:relative}
+.transit-station:before{content:'';position:absolute;left:-5px;top:10px;width:6px;height:6px;border:1.5px solid #ddd;background:#0f0f0f;border-radius:50%}
+.transit-station:hover strong{color:#e7ef1d}
+.transit-station strong{display:block;font-size:10px;font-weight:600}
+.transit-station span{display:block;margin-top:2px;color:#999;font-size:9px;line-height:1.4}
+.transit-note{margin:0 0 10px;padding:8px 9px;border:1px solid #555;background:#101010;color:#ccc;font-size:10px;line-height:1.45}
+.transit-note button{margin-left:6px;padding:0;background:none;border:0;color:#e7ef1d;font-size:10px;cursor:pointer}
+.transit-bus-grid{display:flex;flex-wrap:wrap;gap:4px;max-height:230px;overflow:auto;scrollbar-width:thin;scrollbar-color:#777 #111}
+.transit-bus-chip{padding:4px 7px;background:#161616;border:1px solid #555;color:#eee;font-size:10px;cursor:pointer}
+.transit-bus-chip:hover{border-color:#e7ef1d}
+.transit-bus-chip.active{background:#e7ef1d;border-color:#e7ef1d;color:#080808;font-weight:700}
+.transit-bus-chip small{margin-left:5px;color:#999;font-size:9px}.transit-bus-chip.active small{color:#333}
+@media(max-width:760px){.transit-line{min-height:40px}.transit-station{min-height:36px}.transit-paused button{min-height:34px}}

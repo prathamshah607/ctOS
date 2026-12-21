@@ -22,6 +22,8 @@ Every feature has an ID, geometry, theme, type, version, and optional sources an
 | [divisions / division_boundary](https://docs.overturemaps.org/schema/reference/divisions/division_boundary/) | Subtype, class, IDs of divisions on either side, country, region, admin level, land and territorial flags, dispute and perspective details | Boundary type and adjacent divisions |
 | [addresses / address](https://docs.overturemaps.org/schema/reference/addresses/address/) | Street number and name, unit, postcode, postal city, country, ordered address levels | Postal address |
 
+**Transit view:** the view builds lines, interchanges and bus routes from these same loaded features. Rail segments are grouped by name, and unnamed segments are attached through shared `connectors[].connector_id`. Stations are linked by their `line` source tag or by distance, and bus routes come from stops' `route_ref` source tag. See the README for the rules.
+
 **Transit relationship:** Overture places bus stops, platforms, and stations in `base/infrastructure`, where the schema has no direct line or connector reference. Some source tags may contain a route reference. A transportation connector has no line attributes of its own; segments refer to it through `connectors[].connector_id` and `connectors[].at`. See [infrastructure](https://docs.overturemaps.org/guides/base/infrastructure/) and [segments and connectors](https://docs.overturemaps.org/guides/transportation/segments-and-connectors/).
 
 **Tile scope:** The inspector can only show fields included in the selected PMTiles feature. The public tiles can simplify geometry or omit attributes at lower zooms; zooming in may expose more detail. See the [data limitations](../README.md#data-limitations).

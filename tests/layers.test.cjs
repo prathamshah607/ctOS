@@ -101,7 +101,8 @@ test('the sidebar draws a switch on every card and the two master buttons', () =
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'index.html'), 'utf8');
   assert.match(html, /data-cards-off>Disable all layers<\/button><button type="button" data-cards-on>Enable all layers</);
   const { plain } = loadApp();
-  for (const card of Object.keys(plain('cardLayers'))) {
+  // Transit is a view, not a layer card: its tile opens the view instead of switching layers on and off.
+  for (const card of Object.keys(plain('cardLayers')).filter(key => key !== 'transit')) {
     const section = source.match(new RegExp(`data-card="${card === 'buildings' || card === 'facilities' ? '\\$\\{key\\}' : card}"[\\s\\S]*?</button></div>`));
     assert.ok(section, `${card} card markup`);
     assert.match(section[0], /layer-card-top">\$\{cardSwitch\(/, `${card} card has a switch`);

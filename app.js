@@ -421,7 +421,9 @@ const state = {
   buildingColor: 'function',
   threeD: false,
   // The switch beside each sidebar card. Off hides every map layer of that card and leaves its filters as they were.
-  cards: { buildings: true, landuse: true, regions: true, transportation: true, facilities: true, places: true, context: true },
+  cards: { buildings: true, landuse: true, regions: true, transportation: true, facilities: true, places: true, context: true, transit: true },
+  // The transit view: on while its panel is open. `line` and `busRoute` are what is picked in it.
+  transit: { on: false, line: '', busRoute: '', options: { busStops: true, ferries: true, roads: true, water: true, track: true, lineLabels: true, stationLabels: true } },
 };
 
 let map;
@@ -708,7 +710,7 @@ function buildStyle(release) {
   return {
     version: 8,
     glyphs: GLYPHS,
-    sources: { ...Object.fromEntries(['base', 'buildings', 'transportation', 'divisions', 'places', 'addresses'].map(theme => [theme, source(theme, release)])), 'place-results': { type: 'geojson', data: EMPTY_FEATURES }, 'region-focus': { type: 'geojson', data: EMPTY_FEATURES } },
+    sources: { ...Object.fromEntries(['base', 'buildings', 'transportation', 'divisions', 'places', 'addresses'].map(theme => [theme, source(theme, release)])), 'place-results': { type: 'geojson', data: EMPTY_FEATURES }, 'region-focus': { type: 'geojson', data: EMPTY_FEATURES }, ...Object.fromEntries(['transit-lines', 'transit-stations', 'transit-stops'].map(id => [id, { type: 'geojson', data: EMPTY_FEATURES }])) },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#172b2c' } },
       { id: 'land', type: 'fill', source: 'base', 'source-layer': 'land', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#243936' } },
@@ -749,6 +751,7 @@ function buildStyle(release) {
       { id: 'places-fetch', type: 'circle', source: 'places', 'source-layer': 'place', layout: { visibility: 'none' }, paint: { 'circle-radius': 0, 'circle-opacity': 0 } },
       { id: 'places', type: 'circle', source: 'place-results', layout: { visibility: 'none' }, paint: { 'circle-color': placeColor(), 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 4, 18, 6], 'circle-stroke-color': '#112326', 'circle-stroke-width': 1.5 } },
       { id: 'addresses', type: 'circle', source: 'addresses', 'source-layer': 'address', minzoom: 15, layout: { visibility: 'none' }, paint: { 'circle-color': '#edb5bd', 'circle-radius': 2.6, 'circle-opacity': 0.78, 'circle-stroke-color': '#112326', 'circle-stroke-width': 0 } },
+      ...transitLayers(),
       { id: 'division-outlines', type: 'line', source: 'divisions', 'source-layer': 'division_area', filter: divisionLayerFilter(['!=', ['get', 'class'], 'maritime']), layout: { visibility: 'none', 'line-join': 'round' }, paint: { 'line-color': divisionOutlineColor(), 'line-width': ['interpolate', ['linear'], ['zoom'], 3, 0.8, 10, 1.4, 16, 2.2], 'line-opacity': 0.9 } },
       { id: 'division-labels', type: 'symbol', source: 'divisions', 'source-layer': 'division', filter: divisionLayerFilter(), layout: { 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': ['interpolate', ['linear'], ['zoom'], 3, 11, 12, 13], 'text-letter-spacing': 0.06 }, paint: { 'text-color': '#c4d5c9', 'text-halo-color': '#1b3030', 'text-halo-width': 1.7 } },
       { id: 'place-labels', type: 'symbol', source: 'place-results', minzoom: 15, layout: { visibility: 'none', 'text-field': ['get', '__name'], 'text-font': FONT, 'text-size': 10, 'text-offset': [0, 1.1], 'text-max-width': 10 }, paint: { 'text-color': '#e8e7cf', 'text-halo-color': '#203030', 'text-halo-width': 1.4 } },
@@ -800,6 +803,12 @@ function themedStyle(release) {
   paint('places', { 'circle-color': placeColor(), 'circle-stroke-color': p.roadEdge, 'circle-stroke-width': 1.8 });
   paint('addresses', { 'circle-color': featureColor('#edb5bd'), 'circle-opacity': 1, 'circle-stroke-color': p.roadEdge, 'circle-stroke-width': 1 });
   for (const id of ['division-labels', 'place-labels']) paint(id, { 'text-color': p.label, 'text-halo-color': p.halo });
+  paint('transit-roads', { 'line-color': mixHex(p.land, p.label, p.light ? .2 : .14) });
+  paint('transit-track', { 'line-color': mixHex(p.land, p.label, p.light ? .36 : .3) });
+  paint('transit-lines-casing', { 'line-color': p.background });
+  for (const id of ['transit-line-labels', 'transit-station-labels']) paint(id, { 'text-halo-color': p.halo });
+  paint('transit-station-labels', { 'text-color': p.label });
+  paint('transit-stops', { 'circle-stroke-color': p.background });
   return style;
 }
 
@@ -823,6 +832,7 @@ const cardLayers = {
   facilities: ['facility-areas', 'facility-lines', 'facility-points'],
   places: ['places-fetch', 'places', 'place-labels'],
   context: ['land-cover', 'bathymetry', 'water-fill', 'water-lines', 'water-points', 'water-body-labels', 'waterway-labels', 'land-points', 'land-lines', 'land-detail-labels', 'addresses'],
+  transit: ['transit-roads', 'transit-track', 'transit-fetch-segments', 'transit-fetch-stops', 'transit-lines-casing', 'transit-lines', 'transit-ferry-lines', 'transit-line-labels', 'transit-stops', 'transit-stations', 'transit-station-labels'],
 };
 
 // Whether each map layer should be drawn. A layer is hidden when its card is switched off, its option is off, or its
@@ -840,7 +850,7 @@ function layerVisibility() {
   const places = on('places') && o.places;
   const landDetails = on('context') && o.landPoints;
   const flat = buildings && !state.threeD, solid = buildings && state.threeD;
-  return {
+  const visible = {
     'building-footprints': flat, 'building-part-footprints': flat && o.buildingParts,
     'building-extrusions': solid, 'building-part-extrusions': solid, 'building-shaped-walls': solid,
     'building-part-shaped-walls': solid, 'building-shaped-pick': solid, 'building-part-shaped-pick': solid,
@@ -858,6 +868,17 @@ function layerVisibility() {
     'land-points': landDetails, 'land-lines': landDetails, 'land-detail-labels': landDetails,
     addresses: on('context') && o.addresses,
   };
+  const t = state.transit.on ? state.transit.options : null;
+  const transit = {
+    'transit-roads': Boolean(t?.roads), 'transit-track': Boolean(t?.track), 'transit-fetch-segments': Boolean(t), 'transit-fetch-stops': Boolean(t),
+    'transit-lines-casing': Boolean(t), 'transit-lines': Boolean(t), 'transit-ferry-lines': Boolean(t?.ferries), 'transit-line-labels': Boolean(t?.lineLabels),
+    'transit-stops': Boolean(t?.busStops), 'transit-stations': Boolean(t), 'transit-station-labels': Boolean(t?.stationLabels),
+  };
+  if (!t) return { ...visible, ...transit };
+  // The transit view draws only transit over water and place names; every other layer waits, settings intact.
+  const labels = visible['division-labels'];
+  for (const id of Object.keys(visible)) visible[id] = false;
+  return { ...visible, 'water-fill': t.water, 'water-lines': t.water, 'division-labels': labels, ...transit };
 }
 // Shaped roofs read extra full-detail building tiles, so they run only when they will be drawn.
 const roofsWanted = () => state.threeD && state.options.roofDetails && layerVisibility()['building-extrusions'];
@@ -906,6 +927,7 @@ function applyState() {
   for (const [id, geometry] of [['land-use', 'Polygon'], ['land-use-points', 'Point'], ['land-use-lines', 'LineString']]) map.setFilter(id, landUseLayerFilter(geometry));
   map.setPaintProperty('land-use', 'fill-opacity', landUseOpacity());
   for (const [id, visible] of Object.entries(layerVisibility())) setVisibility([id], visible);
+  applyTransitPaint();
   if (shapedRoofLayer) shapedRoofLayer.enabled = roofsWanted();
   // A prefetch started for the old layer set may be warming data that is now hidden; the next idle restarts it.
   cancelPrefetch();
@@ -1044,7 +1066,24 @@ function detailSectionsMarkup() {
       <div id="road-legend" class="landuse-breakdown"></div>
       <p class="control-explainer compact" id="road-coverage"></p></div>
   </section>`;
-  return buildings + landuse + regions + transportation + topography + facilities + placeControlsMarkup();
+  return buildings + landuse + regions + transportation + topography + facilities + placeControlsMarkup() + transitPanelMarkup();
+}
+
+function transitPanelMarkup() {
+  const option = (key, label) => `<label class="option-row full"><input type="checkbox" data-transit-option="${key}" ${state.transit.options[key] ? 'checked' : ''}><span>${label}</span></label>`;
+  return `<section class="detail-section transit-panel" data-detail="transit" data-title="Transit view" hidden>
+    <div class="detail-block"><p class="control-explainer compact">Only transit is drawn while this panel is open. Close it to bring your other layers back exactly as you left them.</p>
+      <div class="transit-summary" id="transit-summary" aria-live="polite"></div></div>
+    <div class="detail-block"><h3>SHOW</h3>
+      <div class="card-options top">${option('busStops', 'Bus stops')}${option('ferries', 'Ferry routes')}${option('roads', 'Main roads')}${option('water', 'Water')}${option('track', 'Other track (yards, sidings, closed lines)')}${option('lineLabels', 'Line names')}${option('stationLabels', 'Station names')}</div></div>
+    <div class="detail-block"><h3>LINES IN VIEW <span id="transit-line-count"></span></h3>
+      <p class="control-explainer compact">Pick a line to isolate it and list its stations in order. Click a line on the map to pick it there.</p>
+      <div id="transit-lines" class="transit-lines"></div></div>
+    <div class="detail-block"><h3>BUS ROUTES IN VIEW <span id="transit-bus-count"></span></h3>
+      <p class="control-explainer compact">The map data has bus stops but no bus route paths. Pick a route to highlight the stops that list it.</p>
+      <div id="transit-bus"></div></div>
+    <div class="detail-block"><p class="control-explainer compact">Built from the map data loaded around this view, so pan or zoom out to bring in more of a line. Lines are grouped by the name on their track: a train service that runs over several named tracks shows as several lines, and track with no name joins a line only when it connects to that line alone.</p></div>
+  </section>`;
 }
 
 function buildControls() {
@@ -1119,7 +1158,15 @@ function buildControls() {
       ${Object.entries(mapThemes).map(([id, theme]) => `<label class="appearance-chip" title="${theme.name} · ${theme.note}"><input type="radio" name="map-theme" value="${id}" data-map-theme data-theme-name="${theme.name}" aria-label="${theme.name}" ${state.mapTheme === id ? 'checked' : ''}><span class="appearance-preview" style="--preview-bg:${theme.preview[0]};--preview-land:${theme.preview[1]};--preview-accent:${theme.preview[2]}"><i></i><b></b><em></em></span></label>`).join('')}
     </div>`;
   document.getElementById('appearance-tile').innerHTML = appearance;
-  document.getElementById('layer-controls').innerHTML = `${html.buildings}${landUseCard}${regionsCard}${transportation}${html.facilities}
+  const transitEntry = `<section class="layer-card places-entry transit-entry" data-card="transit">
+      <div class="layer-card-top"><span class="layer-switch transit-glyph" aria-hidden="true"><i></i><i></i><i></i></span>
+      <button class="layer-card-head" type="button" data-open-transit aria-controls="detail-sidebar" aria-expanded="false">
+        <span class="layer-card-title">Transit view<span class="layer-card-sub">Lines, stations and stops on their own</span></span>
+        <span class="card-count" id="transit-entry-count">Off</span><span class="card-chevron" aria-hidden="true">→</span>
+      </button></div>
+    </section>`;
+  const transitPaused = '<div class="transit-paused" role="status"><span>Transit view is on. Other layers are paused and keep their settings.</span><button type="button" data-transit-exit>Exit</button></div>';
+  document.getElementById('layer-controls').innerHTML = `${transitPaused}${html.buildings}${landUseCard}${regionsCard}${transportation}${transitEntry}${html.facilities}
     <section class="layer-card places-entry" data-card="places">
       <div class="layer-card-top">${cardSwitch('places', 'places')}
       <button class="layer-card-head" type="button" data-open-places aria-controls="places-panel" aria-expanded="false">
@@ -1814,11 +1861,14 @@ function bindControls() {
   const detail = document.getElementById('detail-sidebar');
   const detailTitle = document.getElementById('detail-title');
   const placesEntry = controls.querySelector('[data-open-places]');
+  const transitEntry = controls.querySelector('[data-open-transit]');
   const isMobile = () => window.matchMedia('(max-width:760px)').matches;
   let activeDetail = '';
   const groundPanels = new Set(['landuse', 'regions', 'context']);
   const setDetail = (key, { focus = true } = {}) => {
     activeDetail = key;
+    setTransitView(key === 'transit');
+    transitEntry.setAttribute('aria-expanded', String(key === 'transit'));
     shell.classList.toggle('detail-open', Boolean(key));
     detail.inert = !key;
     detail.querySelectorAll('[data-detail]').forEach(section => {
@@ -1840,15 +1890,22 @@ function bindControls() {
   const closeDetailPanel = () => {
     const was = activeDetail;
     setDetail('');
-    if (was) (was === 'places' ? placesEntry : controls.querySelector(`[data-open-detail="${was}"]`))?.focus();
+    if (was) (was === 'places' ? placesEntry : was === 'transit' ? transitEntry : controls.querySelector(`[data-open-detail="${was}"]`))?.focus();
   };
   setDetail('', { focus: false });
   document.getElementById('close-detail').addEventListener('click', closeDetailPanel);
   detail.addEventListener('keydown', event => { if (event.key === 'Escape') closeDetailPanel(); });
-  document.addEventListener('ctos:idle', () => { validateRegionFocus(); if (classKinds[activeDetail]) observeClasses(activeDetail); if (activeDetail === 'context' && state.topoTab === 'water') observeClasses('water'); if (groundPanels.has(activeDetail)) observeGround(); if (activeDetail === 'transportation') observeRoads(); if (activeDetail === 'buildings') observeBuildings(); });
+  document.addEventListener('ctos:idle', () => { scheduleTransitUpdate(); validateRegionFocus(); if (classKinds[activeDetail]) observeClasses(activeDetail); if (activeDetail === 'context' && state.topoTab === 'water') observeClasses('water'); if (groundPanels.has(activeDetail)) observeGround(); if (activeDetail === 'transportation') observeRoads(); if (activeDetail === 'buildings') observeBuildings(); });
   controls.addEventListener('change', event => {
     const input = event.target;
     if (input.dataset.cardToggle !== undefined) { setCards([input.dataset.cardToggle], input.checked); return; }
+    if (input.dataset.transitOption !== undefined) {
+      state.transit.options[input.dataset.transitOption] = input.checked;
+      if (input.dataset.transitOption === 'busStops' && !input.checked) state.transit.busRoute = '';
+      transitSignature = '';
+      applyState(); renderTransitPanel(); scheduleTransitUpdate(0);
+      return;
+    }
     if (input.dataset.mapTheme !== undefined) {
       state.mapTheme = input.value;
       document.getElementById('appearance-name').textContent = input.dataset.themeName;
@@ -1862,6 +1919,7 @@ function bindControls() {
       renderGround(); renderRoadLegend(); renderBuildingLegend();
       controls.querySelectorAll('.layer-item .swatch:not([data-swatch])').forEach(swatch => {
         const color = swatch.closest('.layer-item').querySelector('input[data-group]');
+        if (!color) return; // region level swatches have no group; renderGround recolours them
         const entry = groups[color.dataset.group].items.find(item => item[0] === color.value);
         swatch.style.background = featureColor(entry[2]);
       });
@@ -1915,8 +1973,17 @@ function bindControls() {
   });
   controls.addEventListener('click', event => {
     const master = event.target.closest('[data-cards-on],[data-cards-off]');
-    if (master) { setCards(Object.keys(state.cards), master.dataset.cardsOn !== undefined); return; }
+    if (master) { setCards(Object.keys(state.cards).filter(key => key !== 'transit'), master.dataset.cardsOn !== undefined); return; }
     if (event.target.closest('[data-open-places]')) { activeDetail === 'places' ? closeDetailPanel() : setDetail('places'); return; }
+    if (event.target.closest('[data-open-transit]')) { activeDetail === 'transit' ? closeDetailPanel() : setDetail('transit'); return; }
+    if (event.target.closest('[data-transit-exit]')) { closeDetailPanel(); return; }
+    const transitLine = event.target.closest('[data-transit-line]');
+    if (transitLine) { selectTransitLine(transitLine.dataset.transitLine); return; }
+    if (event.target.closest('[data-transit-clear]')) { selectTransitLine('', false); return; }
+    const transitStation = event.target.closest('[data-transit-station]');
+    if (transitStation) { openTransitStation(transitStation.dataset.transitStation); return; }
+    const busRoute = event.target.closest('[data-transit-bus]');
+    if (busRoute) { selectTransitBusRoute(busRoute.dataset.transitBus); return; }
     const openDetail = event.target.closest('[data-open-detail]');
     if (openDetail) { setDetail(openDetail.dataset.openDetail); return; }
     const group = event.target.closest('[data-place-group]');
@@ -1976,14 +2043,14 @@ function bindControls() {
       const card = collapse.closest('.layer-card');
       const collapsed = card.classList.toggle('collapsed');
       collapse.setAttribute('aria-expanded', String(!collapsed));
-      if (!collapsed) controls.querySelectorAll('.layer-card:not(.places-entry)').forEach(other => {
+      if (!collapsed) controls.querySelectorAll('.layer-card:not(.places-entry):not(.transit-entry)').forEach(other => {
         if (other === card) return;
         other.classList.add('collapsed');
         other.querySelector('[data-collapse]').setAttribute('aria-expanded', 'false');
       });
       const key = card.dataset.card;
       if (!collapsed && !isMobile() && detail.querySelector(`[data-detail="${key}"]`)) setDetail(key, { focus: false });
-      else if (activeDetail && activeDetail !== 'places') setDetail('', { focus: false });
+      else if (activeDetail && !['places', 'transit'].includes(activeDetail)) setDetail('', { focus: false });
       return;
     }
     const action = event.target.closest('[data-all],[data-none]');
@@ -2351,9 +2418,14 @@ function inspectorFlags(...values) {
 }
 const flagExtent = rules => rules.some(ruleCoversAll) ? 'Whole segment' : rules.map(rule => inspectorRangeText(rule.between)).join(', ');
 
+// Parsed once per feature: the transit view reads the tags of thousands of stops on every update. Callers only read.
+const parsedTags = new WeakMap();
 function inspectorTags(properties) {
-  const tags = parseProperty(properties.source_tags);
-  return tags && typeof tags === 'object' && !Array.isArray(tags) ? tags : {};
+  if (properties && typeof properties === 'object' && parsedTags.has(properties)) return parsedTags.get(properties);
+  const raw = parseProperty(properties?.source_tags);
+  const tags = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  if (properties && typeof properties === 'object') parsedTags.set(properties, tags);
+  return tags;
 }
 
 // OpenStreetMap marks something being built with `construction=<what it will be>`, `construction:<key>=<value>`, or
@@ -2594,6 +2666,582 @@ const mostCommon = values => {
   values.filter(Boolean).forEach(value => counts.set(value, (counts.get(value) || 0) + 1));
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(entry => entry[0]);
 };
+
+// ---- Transit view ---------------------------------------------------------------------------------------------
+// A view, not a layer: while its panel is open only transit is drawn, and every other layer keeps its settings for
+// when the panel closes. Overture rail pieces carry a track name ("Western Railway (Slow)") but no route or colour,
+// so lines are rebuilt here from the loaded tiles: pieces are grouped by name, track qualifiers such as "(Slow)" or
+// "(Bank Branch)" fold into one line, a run of unnamed track between pieces of a single line joins it, and yards,
+// sidings and closed track stay plain track. Stations join lines by their `line` tag, else by distance.
+const TRANSIT_MODES = [['subway', 'Metro & subway'], ['rail', 'Rail'], ['light', 'Light rail & tram'], ['monorail', 'Monorail'], ['funicular', 'Funicular'], ['ferry', 'Ferry']];
+const TRANSIT_MODE_OF_CLASS = { subway: 'subway', light_rail: 'light', tram: 'light', monorail: 'monorail', funicular: 'funicular' };
+const transitModeOf = railClass => TRANSIT_MODE_OF_CLASS[railClass] || 'rail';
+// Picked to read on dark and light map palettes alike; a line keeps its colour for the whole visit.
+const TRANSIT_PALETTE = ['#e5484d', '#3e7bfa', '#30a46c', '#f5a524', '#a855f7', '#ec4899', '#12a594', '#f76b15', '#84cc16', '#05a2c2', '#b0794a', '#5b5bd6', '#8d8d1f', '#7cc4fa', '#c026d3', '#7ee2b8'];
+const TRANSIT_FERRY_COLOR = '#5ab8e6';
+const TRANSIT_BUS_COLOR = '#f0a76d';
+const TRANSIT_BUS_HIGHLIGHT = '#e7ef1d';
+const TRANSIT_FALLBACK_COLOR = '#9aa5a8';
+const TRANSIT_MIN_LINE_KM = 0.5;    // a line shorter than this in view, with no station, is drawn as plain track
+const TRANSIT_GAP_KM = 1.5;         // the longest run of unnamed track that can join a line
+const TRANSIT_TAGGED_M = 300;       // a station whose `line` tag names a line counts as on it within this distance
+const TRANSIT_FERRY_M = 250;        // ferry terminals sit back from where the route line ends
+const TRANSIT_COMPLEX_M = 500;      // same-name stations this close are one interchange
+const TRANSIT_COLOUR_M = 60;        // a stop's recorded colour belongs to the line it sits on
+const TRANSIT_OUT_OF_SERVICE = ['is_abandoned', 'is_disused', 'is_under_construction'];
+// "(Slow)", "(Up Fast)", "(Bank Branch)", "- Southbound": which track of a line, not a different line. "(Harbour Line)"
+// and "（横須賀線）" name a line of their own, so they stay.
+const TRANSIT_QUALIFIER = /\s*[(（]\s*(?:(?:up|down)\s+)?(?:(?:fast|slow|express|local|main|relief|through|suburban|up|down)(?:\s+(?:lines?|tracks?))?|(?:north|south|east|west|in|out)bound|[^()（）]*\bbranch)\s*[)）]\s*$|(?:\s+[-–])?\s+(?:(?:north|south|east|west|in|out)bound|up|down|(?:fast|slow|express|local)\s+lines?)\s*$/i;
+// Tracks inside yards, depots and stations ("Grand Central Terminal") are not a line anyone rides.
+const TRANSIT_SERVICE_TRACK = /\b(?:yards?|sidings?|depots?|spurs?|sheds?|headshunts?|crossovers?|turnbacks?|tail tracks?|storage tracks?|wash tracks?|pocket tracks?|test tracks?|stabling|transfer)\b|\b(?:terminal|station|terminus)$|番線|引上線|留置線|側線|入出庫線/i;
+// A name that only says which track it is ("Up Slow", "Down Main") says nothing about the line.
+const TRANSIT_TRACK_ONLY = /^(?:(?:up|down)\s*)?(?:fast|slow|main|relief|goods|local|express|through|loop)?(?:\s+(?:lines?|tracks?))?$/i;
+// A tunnel, bridge or curve named on its own is part of whatever line it carries: treated as unnamed, it joins the one
+// line it connects, and a curve between two lines stays plain track.
+const TRANSIT_STRUCTURE_NAME = /\b(?:tunnels?|bridges?|viaducts?|curves?|chords?|connections?|loops?|inclines?|cut-?off)$/i;
+
+function transitLineName(name) {
+  const original = String(name || '').trim();
+  let base = original, previous;
+  do { previous = base; base = base.replace(TRANSIT_QUALIFIER, '').trim(); } while (base && base !== previous);
+  return base || original;
+}
+
+function transitOutOfService(properties) {
+  const flags = inspectorFlags(properties?.rail_flags);
+  return TRANSIT_OUT_OF_SERVICE.some(flag => (flags.get(flag) || []).some(ruleCoversAll));
+}
+
+const transitKey = value => String(value).replace(/;/g, ',');
+
+// One entry per Overture id. A segment that crosses tiles comes back once per tile, so its paths are gathered and
+// exact repeats dropped.
+function transitPieces(features) {
+  const byId = new Map();
+  for (const feature of features) {
+    const properties = feature?.properties || {};
+    const id = properties.id ?? feature?.id;
+    if (id === undefined || id === null) continue;
+    let piece = byId.get(id);
+    if (!piece) byId.set(id, piece = { id: String(id), properties, feature, paths: [], seen: new Set(), km: 0, bounds: [Infinity, Infinity, -Infinity, -Infinity] });
+    for (const path of geometryPaths(feature.geometry)) {
+      if (path.length < 2) continue;
+      const km = lineLengthKm({ type: 'LineString', coordinates: path });
+      const signature = `${path[0]}|${path.at(-1)}|${km.toFixed(4)}`;
+      if (piece.seen.has(signature)) continue;
+      piece.seen.add(signature);
+      piece.paths.push(path);
+      piece.km += km;
+      for (const [x, y] of path) {
+        piece.bounds[0] = Math.min(piece.bounds[0], x); piece.bounds[1] = Math.min(piece.bounds[1], y);
+        piece.bounds[2] = Math.max(piece.bounds[2], x); piece.bounds[3] = Math.max(piece.bounds[3], y);
+      }
+    }
+  }
+  return [...byId.values()].filter(piece => piece.paths.length);
+}
+
+function transitLine(key, name, mode) {
+  return { key, name, mode, tracks: new Set(), pieces: [], paths: [], chunks: [], km: 0, bounds: [Infinity, Infinity, -Infinity, -Infinity], color: '', recordedColor: false, stations: [], order: '' };
+}
+
+// Track split into short runs, each with its own bounds, so a distance check skips almost all of a long line.
+const TRANSIT_CHUNK_POINTS = 16;
+function addTransitPiece(line, piece) {
+  line.pieces.push(piece);
+  line.paths.push(...piece.paths);
+  for (const path of piece.paths) for (let start = 0; start < path.length - 1; start += TRANSIT_CHUNK_POINTS) {
+    const points = path.slice(start, start + TRANSIT_CHUNK_POINTS + 1);
+    const xs = points.map(point => point[0]), ys = points.map(point => point[1]);
+    line.chunks.push({ points, bounds: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
+  }
+  line.km += piece.km;
+  line.bounds = [Math.min(line.bounds[0], piece.bounds[0]), Math.min(line.bounds[1], piece.bounds[1]), Math.max(line.bounds[2], piece.bounds[2]), Math.max(line.bounds[3], piece.bounds[3])];
+  if (piece.trackName) line.tracks.add(piece.trackName);
+}
+
+// Rail lines and ferry routes from loaded segments.
+function buildTransitLines(railFeatures = [], ferryFeatures = []) {
+  const pieces = transitPieces(railFeatures).filter(piece => piece.properties.subtype === 'rail' && !transitOutOfService(piece.properties));
+  const named = new Map();
+  for (const piece of pieces) {
+    piece.connectorIds = placeList(piece.properties.connectors).map(item => item?.connector_id).filter(Boolean);
+    const raw = englishName(piece.properties).trim();
+    if (!raw) continue;
+    if (TRANSIT_SERVICE_TRACK.test(raw)) { piece.service = true; continue; }
+    const lineName = transitLineName(raw);
+    if (TRANSIT_STRUCTURE_NAME.test(lineName) || TRANSIT_TRACK_ONLY.test(lineName)) continue;
+    piece.trackName = raw;
+    piece.lineName = lineName;
+    // "Central Railways" and "Central Railway" are one line spelt two ways.
+    const groupKey = piece.lineName.toLowerCase().replace(/\brailways\b/g, 'railway').replace(/\s+/g, ' ');
+    if (!named.has(groupKey)) named.set(groupKey, []);
+    named.get(groupKey).push(piece);
+  }
+  const lines = new Map();
+  const lineOfPiece = new Map();
+  for (const group of named.values()) {
+    const name = mostCommon(group.map(piece => piece.lineName))[0];
+    // A line's mode is the one most of its length is classed as. A mode with under a quarter of the length (a
+    // subway line's few pieces classed as mainline gauge) joins it; unclassified pieces always do.
+    const byMode = new Map();
+    let total = 0;
+    for (const piece of group) {
+      total += piece.km;
+      if (piece.properties.class && piece.properties.class !== 'unknown') byMode.set(transitModeOf(piece.properties.class), (byMode.get(transitModeOf(piece.properties.class)) || 0) + piece.km);
+    }
+    const ranked = [...byMode].sort((a, b) => b[1] - a[1]);
+    const dominant = ranked[0]?.[0] || 'rail';
+    const ownModes = new Set(ranked.filter(([, km]) => km >= total * 0.25).map(([mode]) => mode));
+    for (const piece of group) {
+      const own = piece.properties.class && piece.properties.class !== 'unknown' ? transitModeOf(piece.properties.class) : dominant;
+      const mode = ownModes.has(own) ? own : dominant;
+      const key = transitKey(`${mode}|${name}`);
+      if (!lines.has(key)) lines.set(key, transitLine(key, name, mode));
+      addTransitPiece(lines.get(key), piece);
+      lineOfPiece.set(piece.id, key);
+    }
+  }
+  // Unnamed track: each connected run joins the one line it touches, if it touches only one and is short.
+  const byConnector = new Map();
+  for (const piece of pieces) for (const id of piece.connectorIds) {
+    if (!byConnector.has(id)) byConnector.set(id, []);
+    byConnector.get(id).push(piece);
+  }
+  const visited = new Set();
+  for (const start of pieces) {
+    if (start.trackName || start.service || visited.has(start.id)) continue;
+    const run = [], touching = new Set(), stack = [start];
+    visited.add(start.id);
+    while (stack.length) {
+      const piece = stack.pop();
+      run.push(piece);
+      for (const id of piece.connectorIds) for (const other of byConnector.get(id) || []) {
+        if (other.id === piece.id) continue;
+        if (lineOfPiece.has(other.id)) touching.add(lineOfPiece.get(other.id));
+        else if (!other.trackName && !other.service && !visited.has(other.id)) { visited.add(other.id); stack.push(other); }
+      }
+    }
+    if (touching.size === 1 && run.reduce((sum, piece) => sum + piece.km, 0) <= TRANSIT_GAP_KM) {
+      const line = lines.get([...touching][0]);
+      run.forEach(piece => addTransitPiece(line, piece));
+    }
+  }
+  const result = [...lines.values()];
+  const ferries = new Map();
+  for (const piece of transitPieces(ferryFeatures)) {
+    if (piece.properties.subtype !== 'water') continue;
+    const name = (englishName(piece.properties) || placeList(piece.properties.routes).find(route => route?.name)?.name || '').trim();
+    const key = transitKey(`ferry|${name}`);
+    if (!ferries.has(key)) ferries.set(key, Object.assign(transitLine(key, name || 'Unnamed ferry route', 'ferry'), { unnamed: !name }));
+    addTransitPiece(ferries.get(key), piece);
+  }
+  return [...result, ...ferries.values()];
+}
+
+// Metres from a point to the nearest loaded track of a line; Infinity when further than `limit`.
+function transitDistance(point, line, limit = TRANSIT_TAGGED_M) {
+  const padY = limit / 110540, padX = limit / (111320 * Math.max(0.05, Math.cos(point[1] * Math.PI / 180)));
+  let best = Infinity;
+  const b = line.bounds;
+  if (point[0] < b[0] - padX || point[0] > b[2] + padX || point[1] < b[1] - padY || point[1] > b[3] + padY) return Infinity;
+  for (const chunk of line.chunks) {
+    const c = chunk.bounds;
+    if (point[0] < c[0] - padX || point[0] > c[2] + padX || point[1] < c[1] - padY || point[1] > c[3] + padY) continue;
+    best = Math.min(best, metersToPath(point, chunk.points));
+  }
+  return best <= limit ? best : Infinity;
+}
+
+// A recorded colour the map can draw and a reader can see on any palette: black and white lines would vanish.
+function transitCssColor(value) {
+  const text = String(value || '').trim().toLowerCase();
+  if (['black', 'white', 'none', 'transparent'].includes(text)) return '';
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/.test(text)) {
+    const hex = text.length === 4 ? text.slice(1).split('').map(c => c + c).join('') : text.slice(1);
+    const [r, g, b] = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return luminance < 0.08 || luminance > 0.93 ? '' : text;
+  }
+  return /^[a-z]{3,20}$/.test(text) ? text : '';
+}
+
+// What a stop or station is, for the transit view: rail station, tram stop, ferry terminal, bus stop, or nothing.
+function transitStopKind(properties) {
+  if (properties?.subtype !== 'transit') return '';
+  const kind = properties.class;
+  if (RAIL_STATION_CLASSES.includes(kind)) return 'station';
+  if (kind === 'ferry_terminal') return 'ferry';
+  if (kind === 'bus_station' || kind === 'bus_stop') return 'bus';
+  if (!['stop', 'stop_position', 'platform'].includes(kind)) return '';
+  const tags = inspectorTags(properties);
+  if (tags.tram === 'yes' || tags.light_rail === 'yes' || tags.railway === 'tram_stop') return 'tram';
+  const railTags = ['train', 'subway', 'monorail', 'funicular'].some(key => tags[key] === 'yes');
+  return kind !== 'stop_position' && !railTags && (tags.bus === 'yes' || tags.trolleybus === 'yes' || tags.highway === 'bus_stop') ? 'bus' : '';
+}
+
+// A stop's own colour tag, given to the line it sits on, wins over a generated colour.
+function recordedTransitColors(lines, infrastructure) {
+  const votes = new Map();
+  const rail = lines.filter(line => line.mode !== 'ferry');
+  for (const feature of infrastructure) {
+    const properties = feature?.properties;
+    if (properties?.subtype !== 'transit') continue;
+    const tags = inspectorTags(properties);
+    const color = transitCssColor(tags.colour || tags.color);
+    const anchor = color && geometryAnchor(feature.geometry);
+    if (!anchor) continue;
+    let best = null, bestDistance = Infinity;
+    for (const line of rail) {
+      const distance = transitDistance(anchor, line, TRANSIT_COLOUR_M);
+      if (distance < bestDistance) { best = line; bestDistance = distance; }
+    }
+    if (!best) continue;
+    if (!votes.has(best.key)) votes.set(best.key, new Map());
+    votes.get(best.key).set(color, (votes.get(best.key).get(color) || 0) + 1);
+  }
+  // Two stops must agree, so one mis-tagged stop does not repaint a line.
+  return new Map([...votes].map(([key, counts]) => [key, [...counts].sort((a, b) => b[1] - a[1])[0]]).filter(([, [, count]]) => count >= 2).map(([key, [color]]) => [key, color]));
+}
+
+const transitColorCache = new Map();
+function transitHash(text) {
+  let hash = 2166136261;
+  for (const character of text) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619) >>> 0;
+  return hash;
+}
+// Each line gets a palette colour no other line in view is using, if one is free, and keeps it for the visit.
+function assignTransitColors(lines, recorded = new Map()) {
+  const used = new Set(lines.map(line => transitColorCache.get(line.key)).filter(Boolean));
+  for (const line of [...lines].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
+    if (line.mode === 'ferry') { line.color = TRANSIT_FERRY_COLOR; continue; }
+    if (recorded.has(line.key)) { line.color = recorded.get(line.key); line.recordedColor = true; continue; }
+    if (!transitColorCache.has(line.key)) {
+      const start = transitHash(line.key) % TRANSIT_PALETTE.length;
+      const free = TRANSIT_PALETTE.map((_, step) => TRANSIT_PALETTE[(start + step) % TRANSIT_PALETTE.length]).find(color => !used.has(color));
+      transitColorCache.set(line.key, free || TRANSIT_PALETTE[start]);
+      used.add(transitColorCache.get(line.key));
+    }
+    line.color = transitColorCache.get(line.key);
+  }
+}
+
+function transitTagMatches(lineName, token) {
+  const clean = value => String(value).toLowerCase().replace(/\s+(?:line|lines|railway|branch)$/u, '').replace(/線$/u, '').trim();
+  const a = clean(lineName), b = clean(token);
+  return a.length >= 2 && b.length >= 2 && (a === b || a.includes(b) || b.includes(a));
+}
+
+const transitNameKey = name => String(name || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s*\((?:[^)]*)\)\s*$/, '').replace(/\s+(?:railway\s+|metro\s+|subway\s+|train\s+)?station$/, '').replace(/駅$/, '').trim();
+
+// Stations, tram stops and ferry terminals, each with the lines it serves; same-name stations close together are one
+// interchange. Returns the interchanges ("complexes"), each with its member features.
+function linkTransitStations(lines, infrastructure) {
+  const stations = [];
+  const seen = new Set();
+  for (const feature of infrastructure) {
+    const properties = feature?.properties || {};
+    const kind = transitStopKind(properties);
+    if (!['station', 'tram', 'ferry'].includes(kind)) continue;
+    const id = inspectorFeatureId(feature);
+    if (id !== undefined && id !== null) { if (seen.has(id)) continue; seen.add(id); }
+    const anchor = geometryAnchor(feature.geometry);
+    if (!anchor) continue;
+    const tags = inspectorTags(properties);
+    const modes = kind === 'ferry' ? ['ferry'] : kind === 'tram' ? ['light'] : stationRailClasses(properties).map(transitModeOf);
+    const candidates = [];
+    for (const line of lines) {
+      if (!modes.includes(line.mode)) continue;
+      const distance = transitDistance(anchor, line);
+      if (distance < Infinity) candidates.push({ line, distance });
+    }
+    const tokens = String(tags.line || '').split(/[;,]/).map(token => token.trim()).filter(Boolean);
+    const network = String(tags.network || '').trim().toLowerCase();
+    let linked = candidates.filter(({ line }) => tokens.some(token => transitTagMatches(line.name, token)) || (network && line.name.toLowerCase() === network));
+    if (!linked.length) {
+      const near = candidates.filter(item => item.distance <= (kind === 'ferry' ? TRANSIT_FERRY_M : STATION_DISTANCE_M));
+      const nearest = new Map();
+      for (const item of near) nearest.set(item.line.mode, Math.min(nearest.get(item.line.mode) ?? Infinity, item.distance));
+      linked = near.filter(item => item.distance <= nearest.get(item.line.mode) + STATION_TIE_M);
+    }
+    stations.push({ feature, properties, anchor, kind, name: englishName(properties).trim(), lines: new Set(linked.map(item => item.line.key)) });
+  }
+  const rank = { station: 0, tram: 1, ferry: 2 };
+  stations.sort((a, b) => rank[a.kind] - rank[b.kind]);
+  const complexes = [];
+  const byName = new Map();
+  for (const station of stations) {
+    const nameKey = transitNameKey(station.name);
+    const match = nameKey && (byName.get(nameKey) || []).find(complex => metersToPath(complex.anchor, [station.anchor]) <= TRANSIT_COMPLEX_M);
+    if (match) {
+      station.lines.forEach(key => match.lines.add(key));
+      match.members.push(station);
+      continue;
+    }
+    const complex = { id: String(inspectorFeatureId(station.feature) ?? `station-${complexes.length}`), name: station.name, anchor: station.anchor, kind: station.kind, lines: new Set(station.lines), members: [station] };
+    complexes.push(complex);
+    if (nameKey) byName.set(nameKey, [...(byName.get(nameKey) || []), complex]);
+  }
+  return complexes;
+}
+
+// Bus stops and stations with the route numbers their source tags list. Overture has no bus route geometry, so a
+// route is shown as the stops that name it.
+function collectBusStops(infrastructure) {
+  const stops = [], routes = new Map(), seen = new Set();
+  for (const feature of infrastructure) {
+    const properties = feature?.properties || {};
+    if (transitStopKind(properties) !== 'bus') continue;
+    const id = inspectorFeatureId(feature);
+    if (id !== undefined && id !== null) { if (seen.has(id)) continue; seen.add(id); }
+    const anchor = geometryAnchor(feature.geometry);
+    if (!anchor) continue;
+    const refs = [...new Set(String(inspectorTags(properties).route_ref || '').split(/[;,]/).map(value => value.trim()).filter(Boolean))];
+    refs.forEach(ref => routes.set(ref, (routes.get(ref) || 0) + 1));
+    stops.push({ id: String(id ?? `stop-${stops.length}`), feature, anchor, name: englishName(properties), refs, station: properties.class === 'bus_station' });
+  }
+  return { stops, routes: [...routes].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })) };
+}
+
+// The whole transit picture from loaded features: lines with colours and their stations in order, interchanges,
+// and bus stops with their routes.
+function buildTransitNetwork({ rail = [], ferries = [], infrastructure = [] } = {}) {
+  const all = buildTransitLines(rail, ferries);
+  assignTransitColors(all, recordedTransitColors(all, infrastructure));
+  const linked = linkTransitStations(all, infrastructure);
+  const byKey = new Map(all.map(line => [line.key, line]));
+  for (const station of linked) for (const key of station.lines) byKey.get(key)?.stations.push(station);
+  // A short line with no station in view is a stub of track (a chord, a tunnel mouth): drawn as plain track.
+  const lines = all.filter(line => line.mode === 'ferry' || line.km >= TRANSIT_MIN_LINE_KM || (line.stations.length && line.km >= TRANSIT_MIN_LINE_KM / 2));
+  const kept = new Set(lines.map(line => line.key));
+  for (const station of linked) for (const key of [...station.lines]) if (!kept.has(key)) station.lines.delete(key);
+  const stations = linked;
+  for (const line of lines) {
+    const [minX, minY, maxX, maxY] = line.bounds;
+    const tall = (maxY - minY) * 110540 > (maxX - minX) * 111320 * Math.cos((minY + maxY) / 2 * Math.PI / 180);
+    line.stations.sort((a, b) => tall ? b.anchor[1] - a.anchor[1] : a.anchor[0] - b.anchor[0]);
+    // One stop per name along a line: big stations are mapped as several buildings ("Otemachi" twice).
+    const named = new Set();
+    line.stations = line.stations.filter(station => { const key = transitNameKey(station.name); if (!key) return true; if (named.has(key)) return false; named.add(key); return true; });
+    line.order = tall ? 'north to south' : 'west to east';
+  }
+  return { lines, stations, bus: collectBusStops(infrastructure) };
+}
+
+function transitGeojson(network) {
+  const collection = features => ({ type: 'FeatureCollection', features });
+  const lineColor = new Map(network.lines.map(line => [line.key, line.color]));
+  return {
+    lines: collection(network.lines.map(line => ({ type: 'Feature', properties: { key: line.key, name: line.unnamed ? '' : line.name, mode: line.mode, color: line.color }, geometry: { type: 'MultiLineString', coordinates: line.paths } }))),
+    stations: collection(network.stations.map(station => ({ type: 'Feature', properties: { id: station.id, name: station.name, kind: station.kind, count: station.lines.size, lines: `;${[...station.lines].join(';')};`, color: station.lines.size === 1 ? lineColor.get([...station.lines][0]) : '#111111' }, geometry: { type: 'Point', coordinates: station.anchor } }))),
+    stops: collection(network.bus.stops.map(stop => ({ type: 'Feature', properties: { id: stop.id, name: stop.name, routes: `;${stop.refs.join(';')};`, station: stop.station }, geometry: { type: 'Point', coordinates: stop.anchor } }))),
+  };
+}
+
+// The map side of the transit view: its layers, the panel, and picking lines, stations and bus routes.
+let transitNetwork = null;
+let transitTimer = null;
+let transitSignature = '';
+const TRANSIT_EMPTY = { lines: [], stations: [], bus: { stops: [], routes: [] } };
+const TRANSIT_MAJOR_ROADS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'];
+
+// Paint that follows the picked line or bus route: the rest fades back.
+function transitPaint() {
+  const { line, busRoute } = state.transit;
+  const onLine = ['==', ['get', 'key'], line];
+  const atStation = ['in', `;${line};`, ['get', 'lines']];
+  const onRoute = ['in', `;${busRoute};`, ['get', 'routes']];
+  const pick = (condition, on, off) => (condition === null ? on : ['case', condition, on, off]);
+  const lineCondition = line ? onLine : null;
+  const width = (z8, z12, z16, extra = 0) => ['interpolate', ['linear'], ['zoom'], 8, pick(lineCondition, z8 * 1.6 + extra, z8 + extra), 12, pick(lineCondition, z12 * 1.6 + extra, z12 + extra), 16, pick(lineCondition, z16 * 1.5 + extra, z16 + extra)];
+  return {
+    'transit-lines-casing': { 'line-width': width(1.6, 2.8, 5.5, 2.4), 'line-opacity': pick(lineCondition, 0.95, 0.35) },
+    'transit-lines': { 'line-width': width(1.6, 2.8, 5.5), 'line-opacity': pick(lineCondition, 1, 0.16) },
+    'transit-ferry-lines': { 'line-width': width(1.2, 1.8, 3), 'line-opacity': pick(lineCondition, 1, 0.25) },
+    'transit-line-labels': { 'text-opacity': pick(lineCondition, 1, 0.15) },
+    'transit-stations': { 'circle-opacity': pick(line ? atStation : null, 1, 0.2), 'circle-stroke-opacity': pick(line ? atStation : null, 1, 0.2) },
+    'transit-station-labels': { 'text-opacity': pick(line ? atStation : null, 1, 0.2) },
+    // With no route picked every stop is a small dot; a picked route's stops grow and light up.
+    'transit-stops': {
+      'circle-color': busRoute ? ['case', onRoute, TRANSIT_BUS_HIGHLIGHT, TRANSIT_BUS_COLOR] : TRANSIT_BUS_COLOR,
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, busRoute ? ['case', onRoute, 4.5, 1.5] : 1.8, 17, busRoute ? ['case', onRoute, 7.5, 3] : 4],
+      'circle-opacity': busRoute ? ['case', onRoute, 1, 0.3] : 0.85,
+    },
+  };
+}
+
+function transitLayers() {
+  const paint = transitPaint();
+  const halo = '#0c1617';
+  return [
+    { id: 'transit-roads', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: ['all', ['==', ['get', 'subtype'], 'road'], ['in', ['get', 'class'], ['literal', TRANSIT_MAJOR_ROADS]]], layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#34494a', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, ['match', ['get', 'class'], ['motorway', 'trunk'], 1.2, 0.4], 16, ['match', ['get', 'class'], ['motorway', 'trunk'], 5, ['primary', 'secondary'], 3.4, 2]] } },
+    { id: 'transit-track', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: ['==', ['get', 'subtype'], 'rail'], layout: { visibility: 'none' }, paint: { 'line-color': '#5f7473', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 16, 1.4] } },
+    // Drawn invisibly so the tiles the view reads load even with track, roads and bus stops switched off.
+    { id: 'transit-fetch-segments', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: ['in', ['get', 'subtype'], ['literal', ['rail', 'water']]], layout: { visibility: 'none' }, paint: { 'line-opacity': 0, 'line-width': 1 } },
+    { id: 'transit-fetch-stops', type: 'circle', source: 'base', 'source-layer': 'infrastructure', filter: ['==', ['get', 'subtype'], 'transit'], layout: { visibility: 'none' }, paint: { 'circle-radius': 0, 'circle-opacity': 0 } },
+    { id: 'transit-lines-casing', type: 'line', source: 'transit-lines', filter: ['!=', ['get', 'mode'], 'ferry'], layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': halo, ...paint['transit-lines-casing'] } },
+    { id: 'transit-lines', type: 'line', source: 'transit-lines', filter: ['!=', ['get', 'mode'], 'ferry'], layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['to-color', ['get', 'color'], TRANSIT_FALLBACK_COLOR], ...paint['transit-lines'] } },
+    { id: 'transit-ferry-lines', type: 'line', source: 'transit-lines', filter: ['==', ['get', 'mode'], 'ferry'], layout: { visibility: 'none', 'line-join': 'round' }, paint: { 'line-color': TRANSIT_FERRY_COLOR, 'line-dasharray': [2, 1.6], ...paint['transit-ferry-lines'] } },
+    { id: 'transit-line-labels', type: 'symbol', source: 'transit-lines', minzoom: 11, filter: ['!=', ['get', 'name'], ''], layout: { visibility: 'none', 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 10, 'symbol-spacing': 420, 'text-padding': 24 }, paint: { 'text-color': ['to-color', ['get', 'color'], '#ffffff'], 'text-halo-color': halo, 'text-halo-width': 1.7, ...paint['transit-line-labels'] } },
+    { id: 'transit-stops', type: 'circle', source: 'transit-stops', minzoom: 13, layout: { visibility: 'none' }, paint: { 'circle-stroke-color': halo, 'circle-stroke-width': 1, ...paint['transit-stops'] } },
+    { id: 'transit-stations', type: 'circle', source: 'transit-stations', layout: { visibility: 'none', 'circle-sort-key': ['get', 'count'] }, paint: { 'circle-color': '#ffffff', 'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, ['+', 1.6, ['*', 0.7, ['min', ['get', 'count'], 4]]], 16, ['+', 4.5, ['*', 1.5, ['min', ['get', 'count'], 4]]]], 'circle-stroke-color': ['case', ['>', ['get', 'count'], 1], '#111111', ['to-color', ['get', 'color'], '#111111']], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 9, 1.2, 16, 2.6], ...paint['transit-stations'] } },
+    { id: 'transit-station-labels', type: 'symbol', source: 'transit-stations', minzoom: 12, filter: ['!=', ['get', 'name'], ''], layout: { visibility: 'none', 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': ['interpolate', ['linear'], ['zoom'], 12, ['case', ['>', ['get', 'count'], 1], 11, 9.5], 16, ['case', ['>', ['get', 'count'], 1], 13, 11.5]], 'text-anchor': 'top', 'text-offset': [0, 0.9], 'text-max-width': 9, 'text-padding': 4, 'symbol-sort-key': ['-', 10, ['get', 'count']] }, paint: { 'text-color': '#eef4ef', 'text-halo-color': halo, 'text-halo-width': 1.6, ...paint['transit-station-labels'] } },
+  ];
+}
+
+function applyTransitPaint() {
+  if (!styleLoaded) return;
+  for (const [id, props] of Object.entries(transitPaint())) {
+    if (!map.getLayer(id)) continue;
+    for (const [property, value] of Object.entries(props)) map.setPaintProperty(id, property, value);
+  }
+}
+
+// Entering or leaving the view changes only what is drawn: every layer's settings are left as they were.
+function setTransitView(on) {
+  if (state.transit.on === on) return;
+  state.transit.on = on;
+  document.querySelector('.app-shell')?.classList.toggle('transit-view', on);
+  transitSignature = '';
+  applyState();
+  renderTransitPanel();
+  if (on) scheduleTransitUpdate(0);
+}
+
+function scheduleTransitUpdate(delay = 250) {
+  clearTimeout(transitTimer);
+  if (state.transit.on) transitTimer = setTimeout(updateTransit, delay);
+}
+
+// Tagged with their layer, as inspectorLoaded does, so a click opens the right inspector for them.
+function transitQuery(source, sourceLayer, filter) {
+  let features;
+  try { features = map.querySourceFeatures(source, { sourceLayer, filter }) || []; } catch { return []; }
+  for (const feature of features) if (feature && typeof feature === 'object' && !feature.__inspectorLayer) feature.__inspectorLayer = sourceLayer;
+  return features;
+}
+
+function updateTransit() {
+  if (!state.transit.on || !styleLoaded || !map) return;
+  const rail = transitQuery('transportation', 'segment', ['==', ['get', 'subtype'], 'rail']);
+  const ferries = state.transit.options.ferries ? transitQuery('transportation', 'segment', ['==', ['get', 'subtype'], 'water']) : [];
+  const infrastructure = transitQuery('base', 'infrastructure', ['==', ['get', 'subtype'], 'transit']);
+  // Rebuilding is skipped while the loaded features are the same ones; drawing the result fires idle again.
+  let hash = 0;
+  for (const list of [rail, ferries, infrastructure]) for (const feature of list) hash = (hash + transitHash(String(feature.properties?.id ?? feature.id))) >>> 0;
+  const signature = `${rail.length}/${ferries.length}/${infrastructure.length}/${hash}`;
+  if (signature === transitSignature && transitNetwork) return;
+  transitSignature = signature;
+  transitNetwork = buildTransitNetwork({ rail, ferries, infrastructure });
+  const data = transitGeojson(transitNetwork);
+  map.getSource('transit-lines')?.setData(data.lines);
+  map.getSource('transit-stations')?.setData(data.stations);
+  map.getSource('transit-stops')?.setData(data.stops);
+  renderTransitPanel();
+}
+
+const plural = (count, word, many = `${word}s`) => `${count.toLocaleString()} ${count === 1 ? word : many}`;
+const transitListed = network => network.lines.filter(line => !line.unnamed && (line.mode !== 'ferry' || state.transit.options.ferries));
+
+function transitLineDetail(line, byKey) {
+  const tags = line.stations.flatMap(station => station.members.map(member => inspectorTags(member.properties)));
+  const facts = [];
+  const tracks = [...line.tracks].filter(track => track !== line.name).sort();
+  if (tracks.length) facts.push(['Tracks', tracks.join(' · ')]);
+  facts.push(['Network', mostCommon(tags.map(item => item.network))[0]], ['Operator', mostCommon(tags.map(item => item.operator))[0]]);
+  facts.push(['Colour', line.mode === 'ferry' ? 'All ferry routes share one colour' : line.recordedColor ? 'From its stops\u2019 colour tags' : 'Assigned by ctOS; not in the map data']);
+  facts.push(['Track in view', `${line.km.toFixed(1)} km`]);
+  const stationRows = line.stations.map(station => {
+    const others = [...station.lines].filter(key => key !== line.key).map(key => byKey.get(key)?.name).filter(Boolean);
+    return `<button type="button" class="transit-station" data-transit-station="${escapeHtml(station.id)}"><strong>${escapeHtml(station.name || 'Unnamed stop')}</strong>${others.length ? `<span>Change for ${escapeHtml(others.join(', '))}</span>` : ''}</button>`;
+  }).join('');
+  const noun = line.mode === 'ferry' ? ['pier', 'piers'] : ['station', 'stations'];
+  return `<div class="transit-line-detail">
+    ${facts.filter(([, value]) => value).map(([label, value]) => `<div class="transit-fact"><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`).join('')}
+    <div class="transit-stations-head">${line.stations.length ? `${plural(line.stations.length, ...noun)} in view, ${line.order}` : `No ${noun[1]} in view`}</div>
+    ${stationRows || '<p class="place-detail-empty">Zoom in or pan along the line to load its stations.</p>'}
+  </div>`;
+}
+
+function renderTransitPanel() {
+  const entry = document.getElementById('transit-entry-count');
+  const network = transitNetwork || TRANSIT_EMPTY;
+  const listed = state.transit.on ? transitListed(network) : [];
+  if (entry) { entry.textContent = state.transit.on ? plural(listed.length, 'line') : 'Off'; entry.classList.toggle('on', state.transit.on); }
+  const host = document.getElementById('transit-lines');
+  if (!host || !state.transit.on) return;
+  const zoom = map?.getZoom?.() ?? 0;
+  const stations = network.stations.filter(station => station.kind !== 'ferry');
+  const summary = [plural(listed.length, 'line'), plural(stations.length, 'station'), plural(network.bus.stops.length, 'bus stop')];
+  document.getElementById('transit-summary').innerHTML = `<strong>${summary.join(' · ')}</strong><span>${zoom < 10 ? 'Zoom in to load lines; stations and stops follow at street level.' : zoom < 14 ? 'Zoom in further to load bus stops.' : 'In and around this view.'}</span>`;
+  document.getElementById('transit-line-count').textContent = listed.length ? String(listed.length) : '';
+  const byKey = new Map(network.lines.map(line => [line.key, line]));
+  const selected = state.transit.line;
+  const missing = selected && !listed.some(line => line.key === selected);
+  const groupsMarkup = TRANSIT_MODES.map(([mode, label]) => {
+    const rows = listed.filter(line => line.mode === mode).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (!rows.length) return '';
+    return `<div class="transit-mode"><h4>${label}<span>${rows.length}</span></h4>${rows.map(line => {
+      const active = line.key === selected;
+      const meta = line.stations.length ? plural(line.stations.length, line.mode === 'ferry' ? 'pier' : 'station') : '';
+      return `<button type="button" class="transit-line${active ? ' active' : ''}" data-transit-line="${escapeHtml(line.key)}" aria-expanded="${active}"><span class="transit-swatch${line.mode === 'ferry' ? ' ferry' : ''}" style="--line-color:${escapeHtml(line.color)}"></span><span class="transit-line-name">${escapeHtml(line.name)}</span><span class="transit-line-meta">${meta}</span></button>${active ? transitLineDetail(line, byKey) : ''}`;
+    }).join('')}</div>`;
+  }).join('');
+  host.innerHTML = (missing ? '<div class="transit-note">The picked line is not in this view. <button type="button" data-transit-clear>Show all lines</button></div>' : '')
+    + (groupsMarkup || `<p class="place-detail-empty">${zoom < 9 ? 'Zoom in to a city to load its lines.' : 'No rail, metro, tram or ferry lines are loaded in this view.'}</p>`);
+  const bus = document.getElementById('transit-bus');
+  const { stops, routes } = network.bus;
+  document.getElementById('transit-bus-count').textContent = state.transit.options.busStops && routes.length ? String(routes.length) : '';
+  if (!state.transit.options.busStops) bus.innerHTML = '<p class="place-detail-empty">Turn on bus stops to list their routes.</p>';
+  else if (!routes.length) bus.innerHTML = `<p class="place-detail-empty">${stops.length ? `${plural(stops.length, 'bus stop')} in view, but none list their routes in the map data.` : 'No bus stops are loaded. They appear at street level (zoom 14 and closer).'}</p>`;
+  else {
+    const route = state.transit.busRoute;
+    const count = route ? stops.filter(stop => stop.refs.includes(route)).length : 0;
+    bus.innerHTML = `${route ? `<div class="transit-note"><strong>Route ${escapeHtml(route)}</strong>: ${plural(count, 'stop')} in view list it. <button type="button" data-transit-bus="${escapeHtml(route)}">Clear</button></div>` : ''}
+      <div class="transit-bus-grid">${routes.map(([ref, total]) => `<button type="button" class="transit-bus-chip${ref === route ? ' active' : ''}" data-transit-bus="${escapeHtml(ref)}" aria-pressed="${ref === route}" title="${plural(total, 'stop')} in view">${escapeHtml(ref)}<small>${total}</small></button>`).join('')}</div>
+      <p class="control-explainer compact">${plural(stops.filter(stop => stop.refs.length).length, 'stop')} of ${stops.length.toLocaleString()} in view list their routes.</p>`;
+  }
+}
+
+function selectTransitLine(key, toggle = true) {
+  state.transit.line = toggle && state.transit.line === key ? '' : key;
+  applyTransitPaint();
+  renderTransitPanel();
+  if (state.transit.line) document.querySelector(`[data-transit-line="${globalThis.CSS?.escape ? CSS.escape(key) : key}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+function selectTransitBusRoute(ref) {
+  state.transit.busRoute = state.transit.busRoute === ref ? '' : ref;
+  applyTransitPaint();
+  renderTransitPanel();
+}
+
+function openTransitStation(id) {
+  const station = transitNetwork?.stations.find(item => item.id === id);
+  if (!station) return;
+  map.easeTo({ center: station.anchor, zoom: Math.max(map.getZoom(), 15), duration: 700 });
+  showInspector(station.members[0].feature);
+}
+
+// A click in the transit view picks a line (and opens the track under the pointer), a station or a stop.
+function transitClick(event) {
+  if (!state.transit.on || !transitNetwork) return false;
+  const layers = ['transit-stations', 'transit-stops', 'transit-lines', 'transit-ferry-lines'].filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+  const { x, y } = event.point;
+  const hit = map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers })[0];
+  if (!hit) return false;
+  const id = String(hit.properties?.id ?? '');
+  if (hit.layer.id === 'transit-stations') { const station = transitNetwork.stations.find(item => item.id === id); if (station) showInspector(station.members[0].feature); return Boolean(station); }
+  if (hit.layer.id === 'transit-stops') { const stop = transitNetwork.bus.stops.find(item => item.id === id); if (stop) showInspector(stop.feature); return Boolean(stop); }
+  const line = transitNetwork.lines.find(item => item.key === hit.properties?.key);
+  if (!line) return false;
+  if (!line.unnamed) selectTransitLine(line.key, false);
+  const point = [event.lngLat.lng, event.lngLat.lat];
+  let nearest = null, distance = Infinity;
+  for (const piece of line.pieces) for (const path of piece.paths) { const d = metersToPath(point, path); if (d < distance) { distance = d; nearest = piece; } }
+  if (nearest) showInspector(nearest.feature);
+  return true;
+}
 
 const accessWords = { hgv: 'trucks', motor_vehicle: 'motor vehicles', vehicle: 'vehicles', foot: 'people on foot', bicycle: 'bicycles', bus: 'buses', hov: 'car pools', psv: 'public transport', at_destination: 'local access only', to_deliver: 'deliveries', as_private: 'private use', as_customer: 'customers', as_employee: 'employees', as_permitted: 'permit holders' };
 function describeAccessRule(rule) {
@@ -4108,12 +4756,13 @@ async function main() {
     if (event.sourceId === 'places') schedulePlaceUpdate();
   });
   map.on('click', event => {
+    if (transitClick(event)) return;
     const layerIds = ['places', 'facility-points', 'facility-lines', 'facility-areas', 'building-part-shaped-pick', 'building-shaped-pick', 'building-part-shaped-walls', 'building-shaped-walls', 'building-part-extrusions', 'building-extrusions', 'building-part-footprints', 'building-footprints', 'connectors', 'rail', 'roads', 'ferries', 'addresses', 'division-areas', 'division-boundaries', 'water-points', 'waterway-labels', 'water-body-labels', 'water-lines', 'water-fill', 'bathymetry', 'land-points', 'land-lines', 'land-detail-labels', 'land-use-points', 'land-use-lines', 'land-use', 'land-cover'].filter(id => map.getLayer(id));
     const hits = map.queryRenderedFeatures(event.point, { layers: layerIds });
     if (hits.length) showInspector(hits[0], [event.lngLat.lng, event.lngLat.lat]);
   });
   map.on('mousemove', event => {
-    const hits = map.queryRenderedFeatures(event.point, { layers: ['places', 'building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick', 'roads', 'rail', 'water-points', 'water-lines', 'connectors', 'facility-points'].filter(id => map.getLayer(id)) });
+    const hits = map.queryRenderedFeatures(event.point, { layers: ['transit-stations', 'transit-stops', 'transit-lines', 'transit-ferry-lines', 'places', 'building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick', 'roads', 'rail', 'water-points', 'water-lines', 'connectors', 'facility-points'].filter(id => map.getLayer(id)) });
     map.getCanvas().style.cursor = hits.length ? 'pointer' : '';
   });
 }
