@@ -519,7 +519,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .layer-master-actions button{padding:8px 10px;background:#161616;border:1px solid #666;color:#eee;font-size:10px;cursor:pointer}
 .layer-master-actions button:hover{border-color:#e7ef1d}
 @media(max-width:760px){.layer-master-actions button{min-height:40px}.layer-switch{padding-left:14px}.layer-switch input{width:18px;height:18px}}
-.sidebar-footer{flex-wrap:wrap}.sidebar-links{flex-basis:100%;display:flex;gap:14px}.sidebar-links a{color:#aaa;text-decoration:none}.sidebar-links a:hover{color:#e7ef1d}
+.sidebar-footer{flex-wrap:wrap}.sidebar-links{flex-basis:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}.sidebar-footer .sidebar-links a{display:flex;align-items:center;justify-content:center;min-height:32px;padding:6px 3px;border:1px solid #e7ef1d;background:#141400;color:#e7ef1d;font-family:Manrope,sans-serif;font-size:10.5px;font-weight:700;letter-spacing:0;text-align:center;text-decoration:none;white-space:normal}.sidebar-footer .sidebar-links a:last-child{grid-column:1/-1}.sidebar-footer .sidebar-links a:hover,.sidebar-footer .sidebar-links a:focus-visible{background:#e7ef1d;color:#080808}
 .feature-status-banner{display:flex;flex-direction:column;gap:5px;margin:16px 0 0;padding:13px 14px;border:2px solid #ffcc00;background:repeating-linear-gradient(135deg,#2a2400 0 12px,#1a1700 12px 24px);color:#fff}
 .feature-status-title{color:#ffd60a;font-size:15px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;line-height:1.2}
 .feature-status-title:before{content:'⚠ '}
