@@ -413,7 +413,7 @@ const state = {
   topoTab: 'cover',
   roadColor: 'class',
   buildingMinHeight: 0,
-  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: true, roadLabels: true, divisionOutlines: true, bathymetry: true, landPoints: true, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: true, connectors: true, ferries: true, buildingParts: true, roofDetails: true },
+  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: true, roadLabels: true, divisionOutlines: true, bathymetry: false, landPoints: true, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: false, connectors: true, ferries: true, buildingParts: true, roofDetails: true },
   placeCategories: new Set(),
   placeGroup: '',
   placeQuery: '',
