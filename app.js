@@ -4,7 +4,12 @@ import { geocoder, normalizeQuery } from './geocoder.mjs';
 // Moved forward by scripts/update.mjs, and only after the weekly gates pass. See startRelease().
 const VETTED_RELEASE = '2026-12-16.0';
 const LEGACY_RELEASE_CACHE_KEY = 'groundwork-overture-release';
-const TILE_ROOT = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles';
+const S3_TILE_ROOT = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles';
+// On the live site, tiles go through this site's own /tiles path (functions/tiles/[[path]].js), which forwards each
+// request to the same S3 files: visitors connect only to Cloudflare, over HTTP/2, and Cloudflare's network reaches S3.
+// `localhost` is for `npx wrangler pages dev`, which runs the function locally. Anywhere else (127.0.0.1, CI) there
+// is no function, so tiles come straight from S3.
+const TILE_ROOT = /(^|\.)ctos2k\.pages\.dev$|^localhost$/.test(globalThis.location?.hostname || '') ? `${globalThis.location.origin}/tiles` : S3_TILE_ROOT;
 const GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
 const FONT = ['Noto Sans Regular'];
 const TAXONOMY_CSV = './taxonomy.csv';
