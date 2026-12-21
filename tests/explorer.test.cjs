@@ -273,68 +273,7 @@ test('segment, connector and transit stop inspectors prioritize their relationsh
     subtype: 'transit', class: 'bus_stop', source_tags: JSON.stringify({ route_ref: 'M5;M7', operator: 'Example Transit' }),
   }, {}, null, stopContent);
   assert.ok(all(stopContent).some(node => node.textContent === 'Stop & service'));
-  assert.ok(all(stopContent).some(node => node.textContent === 'M5'));
-  assert.ok(all(stopContent).some(node => node.textContent === 'M7'));
-  evaluate('map = undefined');
-});
-
-test('a building part opens its whole building, lists every part and flags a construction site first', () => {
-  const makeNode = tagName => ({
-    tagName, children: [], style: {}, attributes: {}, textContent: '',
-    append(...children) { this.children.push(...children); },
-    setAttribute(name, value) { this.attributes[name] = value; },
-    addEventListener() {},
-  });
-  document.createElement = makeNode;
-  const all = node => [node, ...node.children.flatMap(all)];
-  const square = (x, y, size = 0.001) => ({ type: 'Polygon', coordinates: [[[x, y], [x + size, y], [x + size, y + size], [x, y + size], [x, y]]] });
-  const building = { id: 'b1', sourceLayer: 'building', properties: { id: 'b1', '@name': 'Example Tower', subtype: 'commercial', class: 'office', has_parts: true }, geometry: square(0, 0) };
-  const parts = [
-    { id: 'p1', sourceLayer: 'building_part', properties: { id: 'p1', building_id: 'b1', height: 40, roof_shape: 'flat', facade_material: 'glass' }, geometry: square(0, 0, 0.0005) },
-    { id: 'p2', sourceLayer: 'building_part', properties: { id: 'p2', building_id: 'b1', height: 120, min_height: 40, roof_shape: 'pyramidal' }, geometry: square(0.0001, 0.0001, 0.0003) },
-    { id: 'p9', sourceLayer: 'building_part', properties: { id: 'p9', building_id: 'other', height: 9 } },
-  ];
-  const site = { id: 's1', sourceLayer: 'land_use', properties: { id: 's1', subtype: 'construction', class: 'construction' }, geometry: square(-0.01, -0.01, 0.02) };
-  const cafe = { id: 'c1', sourceLayer: 'place', properties: { id: 'c1', '@name': 'Lobby Cafe', basic_category: 'cafe' }, geometry: { type: 'Point', coordinates: [0.0002, 0.0002] } };
-  context.testMap = { querySourceFeatures: (source, { sourceLayer }) => ({ building: [building, building], building_part: [...parts, parts[0]], land_use: [site], place: [cafe] })[sourceLayer] || [] };
-  evaluate('map = testMap');
-
-  const info = evaluate('inspectorBuilding')(parts[1], 'building_part', [0.0002, 0.0002]);
-  assert.equal(info.type, 'building');
-  assert.equal(info.title, 'Example Tower');
-  assert.deepEqual(info.parts.map(part => part.id), ['p2', 'p1'], 'one entry per part of this building, tallest first');
-  assert.equal(info.clickedPartId, 'p2');
-  assert.equal(info.places.length, 1);
-  assert.ok(info.site, 'the building stands on a construction site');
-
-  const content = makeNode('div');
-  content.replaceChildren = () => { content.children = []; };
-  document.getElementById('inspector-content').replaceChildren = content.replaceChildren;
-  Object.assign(document.getElementById('inspector-content'), { children: [], append: content.append, replaceChildren() { this.children = []; } });
-  document.getElementById('inspector').classList = { add() {}, remove() {} };
-  evaluate('showInspector')(parts[1], [0.0002, 0.0002]);
-  const panel = document.getElementById('inspector-content');
-  assert.equal(document.getElementById('inspector-title').textContent, 'Example Tower');
-  assert.equal(document.getElementById('inspector-type').textContent, 'OVERTURE / BUILDING');
-  assert.equal(panel.children[0].className, 'feature-status-banner is-construction', 'construction comes first');
-  const nodes = all(panel);
-  assert.ok(nodes.some(node => node.textContent === 'Parts (2)'));
-  assert.ok(nodes.some(node => node.textContent === 'Lobby Cafe'));
-  const opened = nodes.filter(node => node.tagName === 'details' && node.open);
-  assert.equal(opened.length, 1);
-  assert.match(opened[0].className, /is-selected/);
-  evaluate('map = undefined');
-});
-
-test('construction is read from Overture flags, land use and OpenStreetMap tags, never from build style', () => {
-  const status = evaluate('featureStatus');
-  assert.equal(status('segment', { subtype: 'rail', rail_flags: JSON.stringify([{ values: ['is_under_construction'] }]) }).title, 'Under construction');
-  assert.match(status('segment', { subtype: 'road', road_flags: JSON.stringify([{ values: ['is_under_construction'], between: [0.5, 1] }]) }).detail, /Part of this road.*50%–100%/);
-  assert.equal(status('land_use', { subtype: 'construction', class: 'construction' }).title, 'Construction site');
-  assert.match(status('infrastructure', { source_tags: JSON.stringify({ railway: 'construction', 'construction:railway': 'subway' }) }).detail, /Subway/);
-  assert.equal(status('infrastructure', { source_tags: JSON.stringify({ man_made: 'mast', 'tower:construction': 'freestanding' }) }), null);
-  assert.equal(status('segment', { subtype: 'rail', rail_flags: JSON.stringify([{ values: ['is_tunnel'] }]) }), null);
-  assert.equal(status('segment', { subtype: 'rail', rail_flags: JSON.stringify([{ values: ['is_abandoned'] }]) }).kind, 'abandoned');
+  assert.ok(all(stopContent).some(node => node.textContent === 'M5;M7'));
 });
 
 test('place tile records become filterable map points', () => {

@@ -74,7 +74,6 @@
         <footer class="sidebar-footer">
           <span>© OpenStreetMap contributors · Overture Maps Foundation</span>
           <a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer">Data credits ↗</a>
-          <nav class="sidebar-links" aria-label="Help and legal"><a href="./help.html" target="_blank" rel="noopener">Guide</a><a href="./terms.html" target="_blank" rel="noopener">Terms</a><a href="./privacy.html" target="_blank" rel="noopener">Privacy</a></nav>
         </footer>
       </aside>
 
@@ -91,7 +90,6 @@
         </div>
 
         <div class="map-status" id="map-status" role="status">Connecting to Overture tiles…</div>
-        <div class="transit-float" role="group" aria-label="Transit view"><button type="button" data-transit-show>Transit lines</button><button type="button" data-transit-exit>Exit transit</button></div>
 
         <section class="inspector hidden" id="inspector" aria-label="Feature details">
           <div class="inspector-head">
@@ -108,38 +106,10 @@
       <aside class="detail-sidebar" id="detail-sidebar" aria-label="Filter details" inert>
         <div class="detail-head">
           <div><div class="detail-eyebrow">FINE-TUNE</div><h2 id="detail-title">Details</h2></div>
-          <div class="detail-actions"><button class="detail-tuck" id="tuck-detail" type="button" aria-label="Show the map. Transit view stays on." title="Show the map">Map</button><button class="icon-button" id="close-detail" type="button" aria-label="Close filter details" title="Close">×</button></div>
+          <button class="icon-button" id="close-detail" type="button" aria-label="Close filter details" title="Close">×</button>
         </div>
         <div class="detail-body" id="detail-body"></div>
       </aside>
     </div>
-    <dialog class="welcome" id="welcome" aria-labelledby="welcome-title">
-      <div class="welcome-form">
-        <button type="button" class="icon-button welcome-close" data-welcome-close aria-label="Close welcome">×</button>
-        <img class="welcome-hero" src="./hero.webp" alt="3D map of downtown San Francisco: buildings coloured by use, dots for places, lines for roads and rail" width="1200" height="710" />
-        <div class="welcome-body">
-          <div class="welcome-eyebrow">WELCOME TO ctOS</div>
-          <h2 id="welcome-title">Every city on Earth, block by block.</h2>
-          <p class="welcome-lede">Explore open map data from Overture Maps in 2D or 3D. Free, in your browser, no account.</p>
-          <div class="welcome-zoom" role="note">
-            <span class="welcome-zoom-icon" aria-hidden="true">+</span>
-            <div><strong>Zooming in loads finer details.</strong> Buildings, shops and stops only appear at street level. If the map looks empty, scroll, pinch or press + until you can see streets.</div>
-          </div>
-          <ul class="welcome-key" aria-label="What's on the map">
-            <li><span class="key-swatch" style="background:#f6a889"></span>Orange buildings: homes</li>
-            <li><span class="key-swatch" style="background:#74b9f4"></span>Blue buildings: offices and shops</li>
-            <li><span class="key-swatch" style="background:#5b6466"></span>Grey buildings: other or no use recorded</li>
-            <li><span class="key-swatch key-dot" style="background:#9fe0b0"></span>Dots: places like cafés, shops and schools</li>
-            <li><span class="key-swatch key-line" style="background:#f5b04f"></span>Lines: roads, rail and transit</li>
-            <li><span class="key-swatch key-click" aria-hidden="true">↖</span>Click anything to see its details</li>
-          </ul>
-          <div class="welcome-actions">
-            <label class="welcome-remember"><input type="checkbox" id="welcome-hide" /> Don't show me this again</label>
-            <button type="button" class="welcome-start" data-welcome-close autofocus>Start exploring</button>
-          </div>
-          <nav class="welcome-links" aria-label="Help and legal"><a href="./help.html" target="_blank" rel="noopener">Guide</a><a href="./terms.html" target="_blank" rel="noopener">Terms of Service</a><a href="./privacy.html" target="_blank" rel="noopener">Privacy Policy</a></nav>
-        </div>
-      </div>
-    </dialog>
   </body>
 </html>

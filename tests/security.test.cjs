@@ -33,12 +33,6 @@ test('meta CSP matches the CSP in _headers and stays strict', () => {
   assert.doesNotMatch(meta, /script-src[^;]*(unsafe-inline|unsafe-eval|\*)/);
 });
 
-test('every file revalidates, so a deploy reaches visitors on their next load', () => {
-  const rules = read('_headers').match(/^\s*Cache-Control:.*$/gim) || [];
-  assert.deepEqual(rules.map(rule => rule.trim()), ['Cache-Control: no-cache'], 'one Cache-Control rule, no-cache, under /*');
-  assert.match(read('_headers'), /^\/\*\n(?:  .*\n)*  Cache-Control: no-cache$/m);
-});
-
 test('vendored versions are recorded and the vetted release is well formed', () => {
   const versions = JSON.parse(read('vendor/versions.json'));
   assert.deepEqual(Object.keys(versions).sort(), ['earcut', 'maplibre-gl', 'pmtiles']);

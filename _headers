@@ -1,8 +1,5 @@
 # Netlify / Cloudflare Pages response headers. Other hosts: set the same headers in their config.
-# Every file is checked with the server on each load (a 304 when unchanged), so a deploy reaches visitors on their
-# next load and never mixes new and old files. Keep this the only Cache-Control rule: hosts join matching rules.
 /*
-  Cache-Control: no-cache
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com https://demotiles.maplibre.org https://stac.overturemaps.org https://nominatim.openstreetmap.org; worker-src 'self' blob:; child-src blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests; frame-ancestors 'none'
   Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   X-Content-Type-Options: nosniff
@@ -11,3 +8,7 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   Permissions-Policy: accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), publickey-credentials-get=(), usb=(), xr-spatial-tracking=()
+/vendor/*
+  Cache-Control: public, max-age=0, must-revalidate
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable

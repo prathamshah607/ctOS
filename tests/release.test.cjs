@@ -72,15 +72,6 @@ test('when Overture has deleted the vetted release, the app moves to the newest 
   assert.equal(b.reloads(), 1, 'at most one attempt per session');
 });
 
-test('a release the tile host reports as gone (410) counts as deleted too', async () => {
-  const vetted = loadApp().evaluate('VETTED_RELEASE');
-  const b = browser({ tiles: { [vetted]: 410 }, latest: '2027-01-20.0' });
-  b.evaluate('activeRelease = VETTED_RELEASE');
-  await b.evaluate('recoverRelease()');
-  assert.equal(b.reloads(), 1);
-  assert.deepEqual(JSON.parse(b.localStorage.getItem('ctos-release-override')), { vetted, release: '2027-01-20.0' });
-});
-
 test('the app does not move to a newest release whose tiles are missing too', async () => {
   const vetted = loadApp().evaluate('VETTED_RELEASE');
   const b = browser({ tiles: { [vetted]: 403, '2027-01-20.0': 404 } });

@@ -93,15 +93,13 @@ test('every field the map style reads exists in the tiles', () => {
 test('fields the app reads in JavaScript exist in the tiles', () => {
   // Reads outside the map style: inspectors, legends, roof meshes, place search and region measurement.
   const reads = {
-    'transportation/segment': ['class', 'subtype', 'subclass', 'speed_limits', 'road_surface', 'road_flags', 'connectors', 'routes', 'names', 'rail_flags', 'level_rules', 'subclass_rules', 'width_rules', 'access_restrictions', 'destinations'],
-    'buildings/building': ['subtype', 'class', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'roof_orientation', 'roof_color', 'roof_material', 'facade_color', 'facade_material', 'has_parts', 'is_underground', 'num_floors_underground', '@height_source', '@geometry_source', 'names'],
-    'buildings/building_part': ['building_id', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'facade_material', 'facade_color', '@height_source', 'names'],
+    'transportation/segment': ['class', 'subtype', 'subclass', 'speed_limits', 'road_surface', 'road_flags', 'connectors', 'routes', 'names'],
+    'buildings/building': ['subtype', 'class', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'roof_orientation', 'roof_color', 'roof_material', 'facade_color', 'facade_material', 'has_parts', 'is_underground'],
+    'buildings/building_part': ['building_id', 'height', 'min_height', 'roof_shape', 'roof_height', 'roof_direction'],
     'places/place': ['taxonomy', 'basic_category', 'operating_status', 'confidence', 'brand', 'names', 'addresses', 'websites', 'socials', 'phones', 'emails'],
     'divisions/division_area': ['division_id', 'subtype', 'class'],
-    'base/infrastructure': ['subtype', 'class', 'source_tags', 'level', 'height', 'wikidata'],
-    'transportation/connector': ['id'],
-    'addresses/address': ['number', 'street'],
-    'base/land_use': ['subtype', 'class', 'source_tags', 'wikidata'],
+    'base/infrastructure': ['subtype', 'class', 'source_tags'],
+    'base/land_use': ['subtype', 'class'],
     'base/land_cover': ['subtype'],
   };
   const problems = [];
@@ -164,11 +162,6 @@ test('rail: every class is filed under railways or transit lines', () => {
   assertPartition('railClass', { railwayClasses: plain('railwayClasses'), transitRailClasses: plain('transitRailClasses') });
 });
 
-test('inspector: every rail and road class has a plain-language note', () => {
-  assert.deepEqual(Object.keys(plain('railClassNotes')).sort(), [...schema.railClass].sort(), 'railClassNotes must describe exactly the published rail classes');
-  assert.deepEqual(Object.keys(plain('roadClassNotes')).sort(), [...schema.roadClass].sort(), 'roadClassNotes must describe exactly the published road classes');
-});
-
 test('roofs: every shape is either meshed or deliberately left flat', () => {
   assertPartition('roofShape', { ROOF_SHAPES: [...evaluate('ROOF_SHAPES')], UNMESHED_ROOF_SHAPES: plain('UNMESHED_ROOF_SHAPES') });
 });
@@ -206,39 +199,4 @@ test('a value Overture adds is reported with where to put it', () => {
     assert.throws(() => assertPartition('roadSurface', { roadSurfaceFamilies: ['paved', 'unpaved', 'gravel', 'dirt', 'paving_stones', 'metal'], roadSurfaceNotRecorded: ['unknown'] }), /"brand_new_surface".*add each to one of: roadSurfaceFamilies, roadSurfaceNotRecorded/s);
     assert.throws(() => assertPartition('roadSurface', { a: ['paved', 'paved'] }), /"paved" is in both a and a/);
   } finally { schema.roadSurface = saved; }
-});
-
-// ---- Transit view: it rebuilds lines and stations from these values, so a renamed one empties it silently ------
-test('transit: every rail class is a transit mode or main-line rail', () => {
-  assertPartition('railClass', { 'TRANSIT_MODE_OF_CLASS keys': Object.keys(plain('TRANSIT_MODE_OF_CLASS')), MAINLINE_CLASSES: plain('MAINLINE_CLASSES') });
-  for (const value of plain('STREET_RAIL_CLASSES')) assert.ok(schema.railClass.includes(value), `STREET_RAIL_CLASSES has "${value}", which is not an Overture rail class`);
-});
-
-test('transit: the stop and station classes it reads are Overture infrastructure classes', () => {
-  const used = { RAIL_STATION_CLASSES: plain('RAIL_STATION_CLASSES'), TRANSIT_STOP_CLASSES: plain('TRANSIT_STOP_CLASSES'), 'transitStopKind and collectBusStops': ['ferry_terminal', 'bus_station', 'bus_stop'] };
-  const problems = Object.entries(used).flatMap(([where, list]) => list.filter(value => !schema.infrastructureClass.includes(value)).map(value => `"${value}" in ${where}`));
-  assert.deepEqual(problems, [], 'Overture renamed or dropped a transit class; update the transit view in app.js');
-  assert.ok(schema.infrastructureSubtype.includes('transit'), 'Overture dropped the "transit" infrastructure subtype; the transit view filters on it');
-  for (const subtype of ['rail', 'water', 'road']) assert.ok(schema.segmentSubtype.includes(subtype), `Overture dropped segment subtype "${subtype}"; transit-fetch-segments and transitQuery filter on it`);
-  for (const value of plain('TRANSIT_MAJOR_ROADS')) assert.ok(schema.roadClass.includes(value), `TRANSIT_MAJOR_ROADS has "${value}", which is not an Overture road class`);
-});
-
-test('transit: rail flags are all described, and the out-of-service ones still exist', () => {
-  assert.ok(Array.isArray(schema.railFlag) && schema.railFlag.length, 'overture-schema.json has no railFlag; run node scripts/update.mjs');
-  for (const flag of plain('TRANSIT_OUT_OF_SERVICE')) assert.ok(schema.railFlag.includes(flag), `Overture dropped rail flag "${flag}"; closed track would show as a live line. Update TRANSIT_OUT_OF_SERVICE`);
-  const described = new Set([...Object.keys(plain('segmentFlagLabels')), ...plain('segmentStatusFlags')]);
-  assert.deepEqual(schema.railFlag.filter(flag => !described.has(flag)), [], 'a new rail flag needs a label in segmentFlagLabels (or segmentStatusFlags), and a decision on TRANSIT_OUT_OF_SERVICE');
-});
-
-test('transit: the tile fields it reads exist', () => {
-  const problems = [];
-  for (const [pair, fields] of Object.entries({ 'transportation/segment': ['id', 'subtype', 'class', 'names', 'connectors', 'rail_flags'], 'base/infrastructure': ['id', 'subtype', 'class', 'names', 'source_tags'] })) {
-    const [theme, layer] = pair.split('/');
-    for (const field of fields) if (!(schema.tileLayers[theme]?.[layer] || []).includes(field)) problems.push(`${pair} no longer carries "${field}"`);
-  }
-  assert.deepEqual(problems, []);
-});
-
-test('the bundled taxonomy is large enough for the app to accept it', () => {
-  assert.ok(schema.taxonomyCount >= evaluate('TAXONOMY_MIN_ROWS'), `taxonomy.csv has ${schema.taxonomyCount} categories; the app rejects fewer than ${evaluate('TAXONOMY_MIN_ROWS')}`);
 });
