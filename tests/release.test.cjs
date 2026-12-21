@@ -15,7 +15,7 @@ function browser({ local = {}, tiles = {}, latest = '2027-01-20.0' } = {}) {
   const fetch = async url => {
     calls.push(url);
     if (url === 'https://stac.overturemaps.org/catalog.json') return { ok: true, status: 200, json: async () => ({ latest }) };
-    const release = url.match(/\/(\d{4}-\d{2}-\d{2}\.\d+)\/base\.pmtiles$/)?.[1];
+    const release = url.match(/tiles\/([^/]+)\/base\.pmtiles$/)?.[1];
     const status = tiles[release] ?? 206;
     if (status === 'offline') throw new TypeError('Failed to fetch');
     return { ok: status >= 200 && status < 300, status, body: { cancel: async () => {} } };
