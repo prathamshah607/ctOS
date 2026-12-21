@@ -207,3 +207,38 @@ test('a value Overture adds is reported with where to put it', () => {
     assert.throws(() => assertPartition('roadSurface', { a: ['paved', 'paved'] }), /"paved" is in both a and a/);
   } finally { schema.roadSurface = saved; }
 });
+
+// ---- Transit view: it rebuilds lines and stations from these values, so a renamed one empties it silently ------
+test('transit: every rail class is a transit mode or main-line rail', () => {
+  assertPartition('railClass', { 'TRANSIT_MODE_OF_CLASS keys': Object.keys(plain('TRANSIT_MODE_OF_CLASS')), MAINLINE_CLASSES: plain('MAINLINE_CLASSES') });
+  for (const value of plain('STREET_RAIL_CLASSES')) assert.ok(schema.railClass.includes(value), `STREET_RAIL_CLASSES has "${value}", which is not an Overture rail class`);
+});
+
+test('transit: the stop and station classes it reads are Overture infrastructure classes', () => {
+  const used = { RAIL_STATION_CLASSES: plain('RAIL_STATION_CLASSES'), TRANSIT_STOP_CLASSES: plain('TRANSIT_STOP_CLASSES'), 'transitStopKind and collectBusStops': ['ferry_terminal', 'bus_station', 'bus_stop'] };
+  const problems = Object.entries(used).flatMap(([where, list]) => list.filter(value => !schema.infrastructureClass.includes(value)).map(value => `"${value}" in ${where}`));
+  assert.deepEqual(problems, [], 'Overture renamed or dropped a transit class; update the transit view in app.js');
+  assert.ok(schema.infrastructureSubtype.includes('transit'), 'Overture dropped the "transit" infrastructure subtype; the transit view filters on it');
+  for (const subtype of ['rail', 'water', 'road']) assert.ok(schema.segmentSubtype.includes(subtype), `Overture dropped segment subtype "${subtype}"; transit-fetch-segments and transitQuery filter on it`);
+  for (const value of plain('TRANSIT_MAJOR_ROADS')) assert.ok(schema.roadClass.includes(value), `TRANSIT_MAJOR_ROADS has "${value}", which is not an Overture road class`);
+});
+
+test('transit: rail flags are all described, and the out-of-service ones still exist', () => {
+  assert.ok(Array.isArray(schema.railFlag) && schema.railFlag.length, 'overture-schema.json has no railFlag; run node scripts/update.mjs');
+  for (const flag of plain('TRANSIT_OUT_OF_SERVICE')) assert.ok(schema.railFlag.includes(flag), `Overture dropped rail flag "${flag}"; closed track would show as a live line. Update TRANSIT_OUT_OF_SERVICE`);
+  const described = new Set([...Object.keys(plain('segmentFlagLabels')), ...plain('segmentStatusFlags')]);
+  assert.deepEqual(schema.railFlag.filter(flag => !described.has(flag)), [], 'a new rail flag needs a label in segmentFlagLabels (or segmentStatusFlags), and a decision on TRANSIT_OUT_OF_SERVICE');
+});
+
+test('transit: the tile fields it reads exist', () => {
+  const problems = [];
+  for (const [pair, fields] of Object.entries({ 'transportation/segment': ['id', 'subtype', 'class', 'names', 'connectors', 'rail_flags'], 'base/infrastructure': ['id', 'subtype', 'class', 'names', 'source_tags'] })) {
+    const [theme, layer] = pair.split('/');
+    for (const field of fields) if (!(schema.tileLayers[theme]?.[layer] || []).includes(field)) problems.push(`${pair} no longer carries "${field}"`);
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('the bundled taxonomy is large enough for the app to accept it', () => {
+  assert.ok(schema.taxonomyCount >= evaluate('TAXONOMY_MIN_ROWS'), `taxonomy.csv has ${schema.taxonomyCount} categories; the app rejects fewer than ${evaluate('TAXONOMY_MIN_ROWS')}`);
+});

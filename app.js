@@ -8,6 +8,8 @@ const TILE_ROOT = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.
 const GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
 const FONT = ['Noto Sans Regular'];
 const TAXONOMY_CSV = './taxonomy.csv';
+// Fewer rows than this means a truncated or reshaped file; scripts/update.mjs refuses to ship one this small.
+const TAXONOMY_MIN_ROWS = 2000;
 const OVERTURE_SCHEMA_JSON = './overture-schema.json';
 const EMPTY_FEATURES = { type: 'FeatureCollection', features: [] };
 const MAP_THEME_KEY = 'ctos-map-theme';
@@ -1576,7 +1578,7 @@ async function loadTaxonomy() {
     const response = await fetch(TAXONOMY_CSV, { signal: AbortSignal.timeout(12000) });
     if (!response.ok) throw new Error(`Taxonomy request failed: ${response.status}`);
     const rows = rowsFromTaxonomyCsv(await response.text());
-    if (rows.length < 2000) throw new Error('Taxonomy file was incomplete or changed format');
+    if (rows.length < TAXONOMY_MIN_ROWS) throw new Error('Taxonomy file was incomplete or changed format');
     taxonomyRows = rows;
     taxonomyLoaded = true;
   } catch (error) {
@@ -2607,6 +2609,8 @@ const STREET_RAIL_CLASSES = ['tram', 'light_rail'];
 const STATION_DISTANCE_M = 120;
 
 const MAINLINE_CLASSES = ['standard_gauge', 'narrow_gauge', 'unknown'];
+// Generic stop classes: what kind of stop each is comes from its source tags.
+const TRANSIT_STOP_CLASSES = ['stop', 'stop_position', 'platform'];
 // The rail classes a station serves, from its mode tags, else from its own class.
 function stationRailClasses(properties) {
   const tags = inspectorTags(properties);
@@ -2625,7 +2629,7 @@ function isRailStation(properties, lineClass) {
   if (properties?.subtype !== 'transit') return false;
   const serves = !lineClass || stationRailClasses(properties).includes(lineClass);
   if (RAIL_STATION_CLASSES.includes(properties.class)) return serves;
-  if (!STREET_RAIL_CLASSES.includes(lineClass) || !['stop', 'stop_position', 'platform'].includes(properties.class)) return false;
+  if (!STREET_RAIL_CLASSES.includes(lineClass) || !TRANSIT_STOP_CLASSES.includes(properties.class)) return false;
   const tags = inspectorTags(properties);
   return tags.tram === 'yes' || tags.light_rail === 'yes' || tags.railway === 'tram_stop';
 }
@@ -2873,7 +2877,7 @@ function transitStopKind(properties) {
   if (RAIL_STATION_CLASSES.includes(kind)) return 'station';
   if (kind === 'ferry_terminal') return 'ferry';
   if (kind === 'bus_station' || kind === 'bus_stop') return 'bus';
-  if (!['stop', 'stop_position', 'platform'].includes(kind)) return '';
+  if (!TRANSIT_STOP_CLASSES.includes(kind)) return '';
   const tags = inspectorTags(properties);
   if (tags.tram === 'yes' || tags.light_rail === 'yes' || tags.railway === 'tram_stop') return 'tram';
   const railTags = ['train', 'subway', 'monorail', 'funicular'].some(key => tags[key] === 'yes');
