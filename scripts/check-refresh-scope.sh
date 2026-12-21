@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate for the weekly refresh: fails unless the working tree differs from HEAD only where scripts/update.mjs is
+# Gate for the Overture refresh: fails unless the working tree differs from HEAD only where scripts/update.mjs is
 # allowed to write. Runs in both workflow jobs: after the refresh, and again on the patch before it is pushed.
 #   - no file may be created or deleted
 #   - only the files below may change

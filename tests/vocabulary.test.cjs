@@ -1,7 +1,7 @@
 // Checks every hand-written Overture list and mapping in app.js against overture-schema.json, which
 // scripts/update.mjs regenerates from Overture's published schema, taxonomy and tile metadata.
 //
-// When Overture adds, renames or removes a value, these tests fail, and so does the weekly refresh, which then
+// When Overture adds, renames or removes a value, these tests fail, and so does the Overture refresh, which then
 // pushes nothing. The visitors' copy keeps running on the release it was tested with. Each failure says which table
 // in app.js needs the value. Fix it locally, run `node scripts/update.mjs && node --test tests/*.test.cjs`, and commit.
 const test = require('node:test');

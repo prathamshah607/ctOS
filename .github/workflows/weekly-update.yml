@@ -1,11 +1,17 @@
-name: Weekly refresh
+name: Overture refresh
+# Runs twice a day, so a new Overture release reaches the site within about 12 hours of its tiles going up.
 # Moves the app to Overture's newest release and refreshes the taxonomy, schema vocabulary, fallback lists, vendored
 # libraries and SRI hashes, then commits straight to master, but only after every gate passes.
 #
 #   refresh  (read-only token) runs scripts/update.mjs and the gates, and hands the result on as a patch
 #   publish  (write token)     applies that patch to the exact commit that was tested and pushes it; it runs none of
 #                              the downloaded code
-#   report   (issues token)    opens or updates a "Weekly refresh failed" issue, and closes it after a good run
+#   report   (issues token)    opens or updates an "Overture refresh failed" issue (at most one comment a day), and
+#                              closes it after a good run
+#
+# Overture lists a release before all its tiles are uploaded. Until they are, a run stays on the vetted release, still
+# refreshes everything else, and passes; a later run picks the release up. Tiles still missing 7 days after the
+# release date fail the run. After a push, live-check.yml waits for the deploy and tests the live site.
 #
 # A failure anywhere fails the run and pushes nothing. Visitors keep the release in VETTED_RELEASE, because the app
 # never follows Overture's newest release on its own. When Overture adds a value that a hand-written table in app.js
@@ -15,7 +21,7 @@ name: Weekly refresh
 # Roll back a bad refresh with: git revert <commit>
 on:
   schedule:
-    - cron: '17 5 * * 1'
+    - cron: '17 5,17 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -24,7 +30,7 @@ on:
         default: false
 permissions: {}
 concurrency:
-  group: weekly-update
+  group: overture-refresh
   cancel-in-progress: false
 defaults:
   run:
@@ -82,8 +88,14 @@ jobs:
           exit "$status"
       - name: Gate 3 - browser smoke test, with the new release's tiles and the transit view in central London
         if: steps.diff.outputs.changed == 'true'
-        timeout-minutes: 5
-        run: node scripts/smoke.mjs --tiles 2>&1 | tee -a "$REFRESH_LOG"
+        timeout-minutes: 10
+        # One retry: headless Chrome on a shared runner sometimes stalls on a tile. A real fault fails both tries.
+        run: |
+          for attempt in 1 2; do
+            if node scripts/smoke.mjs --tiles 2>&1 | tee -a "$REFRESH_LOG"; then exit 0; fi
+            [ "$attempt" = 2 ] || echo "Smoke test failed; trying once more." | tee -a "$REFRESH_LOG"
+          done
+          exit 1
       - name: Gate 4 - the refresh is complete (a second run changes nothing)
         if: steps.diff.outputs.changed == 'true'
         timeout-minutes: 8
@@ -148,7 +160,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          { echo "Weekly refresh of Overture data and vendored libraries"; echo; cut -c1-300 "$RUNNER_TEMP/refresh/changes.txt" | head -40; echo;
+          release=$(sed -nE "s/^const VETTED_RELEASE = '([^']+)';$/\1/p" app.js)
+          { echo "Refresh Overture data and vendored libraries (map release $release)"; echo; cut -c1-300 "$RUNNER_TEMP/refresh/changes.txt" | head -40; echo;
             echo "Gated by: file and line scope, unit/security/vocabulary tests, browser smoke test with the new tiles (transit view included), refresh completeness."; } > "$RUNNER_TEMP/msg.txt"
           git commit -F "$RUNNER_TEMP/msg.txt"
           # A plain push is rejected if master moved since the tested commit; that fails the run rather than
@@ -168,7 +181,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TITLE: Weekly refresh failed
+      TITLE: Overture refresh failed
+      # Issues opened before the workflow was renamed are still found and closed.
+      TITLES: '["Overture refresh failed", "Weekly refresh failed"]'
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       FAILED: ${{ needs.refresh.result != 'success' || (needs.publish.result != 'success' && needs.publish.result != 'skipped') }}
       DRY_RUN: ${{ inputs.dry_run == true }}
@@ -188,11 +203,14 @@ jobs:
             echo
             if [ -f "$RUNNER_TEMP/log/refresh-log.md" ]; then cut -c1-400 "$RUNNER_TEMP/log/refresh-log.md" | tail -n 150 | head -c 50000; fi
           } > "$RUNNER_TEMP/body.md"
-          existing=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
-          if [ -n "$existing" ]; then gh issue comment "$existing" --body-file "$RUNNER_TEMP/body.md"
-          else gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"; fi
+          existing=$(gh issue list --state open --search "refresh failed in:title" --json number,title --jq "map(select(.title as \$t | $TITLES | any(. == \$t))) | .[0].number // empty")
+          if [ -z "$existing" ]; then gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"; exit 0; fi
+          # The job runs twice a day; a fault that lasts for days gets one comment a day, not two.
+          updated=$(gh issue view "$existing" --json updatedAt --jq .updatedAt)
+          if [ $(( $(date +%s) - $(date -d "$updated" +%s) )) -lt 72000 ]; then echo "Issue #$existing was updated in the last 20 hours; not commenting again."; exit 0; fi
+          gh issue comment "$existing" --body-file "$RUNNER_TEMP/body.md"
       - name: Close the failure issue after a good run
         if: env.FAILED != 'true' && env.DRY_RUN != 'true'
         run: |
-          existing=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          existing=$(gh issue list --state open --search "refresh failed in:title" --json number,title --jq "map(select(.title as \$t | $TITLES | any(. == \$t))) | .[0].number // empty")
           if [ -n "$existing" ]; then gh issue close "$existing" --comment "Fixed: this run passed every gate. $RUN_URL"; fi

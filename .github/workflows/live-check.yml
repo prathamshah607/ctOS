@@ -4,15 +4,21 @@ name: Live site check
 # site gets: a tile host refusing requests from pages.dev (as tiles.overturemaps.org does), the _headers file the
 # host actually sends, or a deploy that never went out.
 #
-#   push      after each push to master, once Cloudflare Pages is serving that commit
-#   schedule  daily, because the tile host can change with no push here; this also covers the weekly refresh,
-#             whose own push does not start other workflows
+#   push          after each push to master, once Cloudflare Pages is serving that commit
+#   workflow_run  after each good Overture refresh, whose own push does not start other workflows, so the new
+#                 release is tested on the live site within minutes of going out
+#   schedule      daily, because the tile host can change with no push here
 #
-# It first waits until the live app.js is byte-for-byte the checked-out one, so it tests this commit's deploy. A
-# live site that never catches up fails the run: the deploy is stuck or failed.
+# It first waits until the live site serves the checked-out app.js, index.html and overture-schema.json byte for
+# byte (the files a refresh changes), so it tests this commit's deploy. A live site that never catches up fails the
+# run: the deploy is stuck or failed. A failure opens (or updates) a "Live site check failed" issue; the next good
+# run closes it.
 on:
   push:
     branches: [master]
+  workflow_run:
+    workflows: [Overture refresh]
+    types: [completed]
   schedule:
     - cron: '41 6 * * *'
   workflow_dispatch:
@@ -28,6 +34,8 @@ defaults:
     shell: bash
 jobs:
   live:
+    # After a refresh, only one that succeeded (and so may have pushed) is worth checking.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -40,14 +48,54 @@ jobs:
       - name: Wait until the live site serves this commit
         timeout-minutes: 12
         run: |
-          want=$(sha256sum app.js | cut -d' ' -f1)
+          sha=$(git rev-parse HEAD)
+          files=(app.js index.html overture-schema.json)
           for attempt in $(seq 1 40); do
-            got=$(curl -fsS -m 20 -H 'Cache-Control: no-cache' "$SITE/app.js?v=$GITHUB_SHA-$attempt" | sha256sum | cut -d' ' -f1 || true)
-            if [ "$got" = "$want" ]; then echo "Live site serves ${GITHUB_SHA::7}."; exit 0; fi
+            stale=()
+            for file in "${files[@]}"; do
+              want=$(sha256sum "$file" | cut -d' ' -f1)
+              # Cloudflare Pages redirects /index.html to /, so that page is fetched at /.
+              url_path=$file; [ "$file" = index.html ] && url_path=''
+              got=$(curl -fsS -m 20 -H 'Cache-Control: no-cache' "$SITE/$url_path?v=$sha-$attempt" | sha256sum | cut -d' ' -f1 || true)
+              [ "$got" = "$want" ] || stale+=("$file")
+            done
+            if [ ${#stale[@]} -eq 0 ]; then echo "Live site serves ${sha::7}."; exit 0; fi
             sleep 15
           done
-          echo "::error title=Live site is not serving this commit::After 10 minutes $SITE/app.js still differs from ${GITHUB_SHA::7}. Check the Cloudflare Pages deploy."
+          echo "::error title=Live site is not serving this commit::After 10 minutes $SITE still serves an older ${stale[*]} than ${sha::7}. Check the Cloudflare Pages deploy."
           exit 1
       - name: Smoke test the live site, with real tiles and the transit view
-        timeout-minutes: 5
-        run: SMOKE_URL="$SITE/" node scripts/smoke.mjs --tiles
+        timeout-minutes: 10
+        # One retry: headless Chrome on a shared runner sometimes stalls on a tile. A real fault fails both tries.
+        run: |
+          for attempt in 1 2; do
+            if SMOKE_URL="$SITE/" node scripts/smoke.mjs --tiles; then exit 0; fi
+            [ "$attempt" = 2 ] || echo "Smoke test failed; trying once more."
+          done
+          exit 1
+
+  report:
+    needs: live
+    # Skipped checks (a failed refresh) report nothing; cancelled ones were replaced by a newer run.
+    if: always() && (needs.live.result == 'success' || needs.live.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Live site check failed
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          existing=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ "${{ needs.live.result }}" = success ]; then
+            if [ -n "$existing" ]; then gh issue close "$existing" --comment "Fixed: the live site passed. $RUN_URL"; fi
+            exit 0
+          fi
+          body="$SITE failed the live check after a ${{ github.event_name }} event (commit ${GITHUB_SHA::7}). Visitors may be seeing a broken map. Run: $RUN_URL
+
+          To undo the last automatic refresh: \`git revert\` the github-actions[bot] commit and push."
+          if [ -n "$existing" ]; then gh issue comment "$existing" --body "$body"; else gh issue create --title "$TITLE" --body "$body"; fi

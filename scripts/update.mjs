@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Refreshes everything that drifts, so nothing has to be edited by hand:
-//   1. VETTED_RELEASE in app.js: the newest Overture release (from Overture STAC) whose tiles exist for every theme
-//      the app reads. Each theme's PMTiles header and metadata are read, and the layer and field names the tiles
-//      carry are recorded in overture-schema.json (`tileLayers`), so the tests can check the app against them.
+//   1. VETTED_RELEASE in app.js: the newest Overture release (from Overture STAC), once its tiles exist for every
+//      theme the app reads (until then the vetted release is kept, for up to TILE_GRACE_DAYS). Each theme's PMTiles
+//      header and metadata are read, and the layer and field names the tiles carry are recorded in
+//      overture-schema.json (`tileLayers`), so the tests can check the app against them.
 //   2. overture-schema.json: every class / subtype / material / flag list the app filters or classifies on, read from
 //      Overture's published JSON schemas at the exact schema version that release was built with, plus the
 //      taxonomy's top-level groups. The app loads it at startup.
@@ -45,6 +46,8 @@ const LIBS = {
 // A version must have been on npm this long before it is adopted, so a hijacked or broken publish is usually
 // caught and pulled by the ecosystem first.
 const COOLDOWN_DAYS = 7;
+// How long after a release's date its tiles may still be missing before that counts as a failure, not a delay.
+const TILE_GRACE_DAYS = 7;
 // The offline fallback lists in app.js and the schema key each mirrors.
 const FALLBACK_LISTS = { waterClasses: 'waterClass', facilityClassList: 'infrastructureClass', buildingClasses: 'buildingClass', landUseClasses: 'landUseClass' };
 const RELEASE_RE = /^\d{4}-\d{2}-\d{2}\.\d+$/;
@@ -87,29 +90,47 @@ const releaseOrder = (a, b) => { const [da, na] = a.split('.'); const [db, nb] =
 // 1. Overture release and its tiles --------------------------------------------------
 const app = read('app.js');
 const current = app.match(/^const VETTED_RELEASE = '([^']+)';$/m)?.[1] || fail('VETTED_RELEASE not found in app.js; update scripts/update.mjs');
-const { latest } = await getJson('https://stac.overturemaps.org/catalog.json');
-if (!RELEASE_RE.test(latest || '')) fail(`Unexpected release string from STAC: ${latest}`);
-if (releaseOrder(latest, current) < 0) fail(`STAC names ${latest}, which is older than the vetted ${current}; refusing to go backwards.`);
-const releaseCatalog = await getJson(`https://stac.overturemaps.org/${latest}/catalog.json`);
-const schemaVersion = releaseCatalog['schema:version'];
-if (!/^\d+\.\d+\.\d+$/.test(schemaVersion || '')) fail(`Release ${latest} does not name its schema version (schema:version = ${schemaVersion}); update scripts/update.mjs`);
+const { latest: listed } = await getJson('https://stac.overturemaps.org/catalog.json');
+if (!RELEASE_RE.test(listed || '')) fail(`Unexpected release string from STAC: ${listed}`);
+if (releaseOrder(listed, current) < 0) fail(`STAC names ${listed}, which is older than the vetted ${current}; refusing to go backwards.`);
 
 // Reads a PMTiles v3 archive's header and JSON metadata with two range requests, and returns its layers' field names.
-async function tileLayers(theme) {
-  const url = `${TILE_ROOT}/${latest}/${theme}.pmtiles`;
+// An archive the bucket does not hold (403 or 404) throws an error marked `unpublished`.
+async function tileLayers(release, theme) {
+  const url = `${TILE_ROOT}/${release}/${theme}.pmtiles`;
   let header;
   try { header = await getBytes(url, { headers: { Range: 'bytes=0-126' } }); }
-  catch (error) { fail(`Release ${latest} has no ${theme} tiles yet (${error.message}); try again once Overture publishes them.`); }
-  if (header.length < 127 || header.subarray(0, 7).toString() !== 'PMTiles' || header[7] !== 3) fail(`${theme}.pmtiles for ${latest} is not a PMTiles v3 archive`);
+  catch (error) {
+    const missing = error.status === 403 || error.status === 404;
+    throw Object.assign(new Error(`Release ${release} has no ${theme} tiles (${error.message})`), { unpublished: missing });
+  }
+  if (header.length < 127 || header.subarray(0, 7).toString() !== 'PMTiles' || header[7] !== 3) fail(`${theme}.pmtiles for ${release} is not a PMTiles v3 archive`);
   const offset = Number(header.readBigUInt64LE(24)), length = Number(header.readBigUInt64LE(32)), compression = header[97];
-  if (!length || length > 4 * 1024 * 1024) fail(`${theme}.pmtiles for ${latest} has implausible metadata (${length} bytes)`);
+  if (!length || length > 4 * 1024 * 1024) fail(`${theme}.pmtiles for ${release} has implausible metadata (${length} bytes)`);
   const raw = await getBytes(url, { headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
   const text = compression === 2 ? zlib.gunzipSync(raw) : compression === 1 ? raw : fail(`${theme}.pmtiles uses unsupported metadata compression ${compression}`);
   const layers = JSON.parse(text.toString('utf8')).vector_layers;
-  if (!Array.isArray(layers) || !layers.length) fail(`${theme}.pmtiles for ${latest} lists no vector layers`);
+  if (!Array.isArray(layers) || !layers.length) fail(`${theme}.pmtiles for ${release} lists no vector layers`);
   return Object.fromEntries(layers.map(layer => [layer.id, Object.keys(layer.fields || {}).sort()]).sort(([a], [b]) => a.localeCompare(b)));
 }
-const tiles = Object.fromEntries(await Promise.all(THEMES.map(async theme => [theme, await tileLayers(theme)])));
+const releaseTiles = async release => Object.fromEntries(await Promise.all(THEMES.map(async theme => [theme, await tileLayers(release, theme)])));
+
+// Overture lists a release in STAC before every theme's tiles are in the bucket. Until they all are, this run stays
+// on the vetted release and refreshes everything else; the next scheduled run tries again. Tiles still missing
+// TILE_GRACE_DAYS after the release date are no longer a delay but a fault, and fail the run so someone looks.
+let latest = listed, tiles;
+try { tiles = await releaseTiles(listed); }
+catch (error) {
+  if (!error.unpublished || listed === current) throw error;
+  const age = (Date.now() - Date.parse(`${listed.slice(0, 10)}T00:00:00Z`)) / 86400000;
+  if (!(age <= TILE_GRACE_DAYS)) fail(`${error.message}, ${Math.floor(age)} days after its release date. Check Overture's release notes; the app stays on ${current}.`);
+  console.log(`::notice title=Overture ${listed} not ready::${error.message} yet. Staying on ${current}; the next run tries again.`);
+  latest = current;
+  tiles = await releaseTiles(current);
+}
+const releaseCatalog = await getJson(`https://stac.overturemaps.org/${latest}/catalog.json`);
+const schemaVersion = releaseCatalog['schema:version'];
+if (!/^\d+\.\d+\.\d+$/.test(schemaVersion || '')) fail(`Release ${latest} does not name its schema version (schema:version = ${schemaVersion}); update scripts/update.mjs`);
 if (latest !== current) {
   stage('app.js', replaceOnce(app, /^const VETTED_RELEASE = '[^']*';$/m, `const VETTED_RELEASE = '${latest}';`, 'VETTED_RELEASE line in app.js'));
   changes.push(`Overture release ${current} → ${latest} (schema ${schemaVersion})`);

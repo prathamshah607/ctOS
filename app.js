@@ -1,7 +1,7 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
 import { geocoder, normalizeQuery } from './geocoder.mjs';
 
-// Moved forward by scripts/update.mjs, and only after the weekly gates pass. See startRelease().
+// Moved forward by scripts/update.mjs, and only after the Overture refresh gates pass. See startRelease().
 const VETTED_RELEASE = '2026-12-16.0';
 const LEGACY_RELEASE_CACHE_KEY = 'groundwork-overture-release';
 const S3_TILE_ROOT = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles';
@@ -233,7 +233,7 @@ const roadSpeedBands = [
 const kmhToMph = kmh => Math.round(kmh / 1.609344);
 const roadSpeedLabel = band => Number.isFinite(band[0]) ? `Up to ${band[0]} km/h · ${kmhToMph(band[0])} mph` : `Over ${roadSpeedBands.at(-2)[0]} km/h · ${kmhToMph(roadSpeedBands.at(-2)[0])} mph`;
 // Every value in Overture's RoadSurface, RoadFlag, RoadSubclass, RoadClass and RailClass enums is placed in exactly one
-// of the lists below, or in the matching "ignored" list. tests/vocabulary.test.cjs fails, and the weekly refresh with
+// of the lists below, or in the matching "ignored" list. tests/vocabulary.test.cjs fails, and the Overture refresh with
 // it, when Overture adds a value nobody has placed yet. A value the tables do not know still renders as "Other".
 const roadSurfaceFamilies = [
   { id: 'paved', label: 'Paved', color: '#8cc1e8', values: 'paved' },
@@ -4470,7 +4470,7 @@ function updateRoofs() {
 }
 
 // The app always starts on VETTED_RELEASE, the release this build was tested against. Visitors never follow Overture's
-// newest release on their own, because that would bypass the weekly gates. The one exception is when Overture has
+// newest release on their own, because that would bypass the refresh gates. The one exception is when Overture has
 // deleted the vetted release's tiles (it keeps about three releases). A map error then checks for that, and only then
 // switches to the current release. The switch is remembered only until a newer build ships its own vetted release.
 const RELEASE_PATTERN = /^\d{4}-\d{2}-\d{2}\.\d+$/;

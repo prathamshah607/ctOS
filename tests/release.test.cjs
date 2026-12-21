@@ -1,4 +1,4 @@
-// The browser must stay on the release the weekly gates vetted, and leave it only when Overture has deleted its tiles.
+// The browser must stay on the release the refresh gates vetted, and leave it only when Overture has deleted its tiles.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadApp } = require('./load-app.cjs');

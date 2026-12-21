@@ -147,7 +147,7 @@
         <h3>Careful updates</h3>
         <ul>
           <li><strong>Every change is tested.</strong> Automated tests run on every change. They fail if a third-party script appears, if a library's integrity hash is out of date, or if the security policy is weakened.</li>
-          <li><strong>Tested map releases only.</strong> A weekly job checks for new Overture data and library updates. It adopts them only after automated tests, a security check and a real browser test pass. A library version must be at least 7 days old before it is used, and its download is checked against the official registry's checksum. Visitors stay on the last tested release until a new one passes.</li>
+          <li><strong>Tested map releases only.</strong> A job checks twice a day for new Overture data and library updates. It adopts them only after automated tests, a security check and a real browser test pass. A library version must be at least 7 days old before it is used, and its download is checked against the official registry's checksum. Visitors stay on the last tested release until a new one passes.</li>
           <li><strong>Limited permissions.</strong> The job that handles downloaded code cannot change the site. A separate step publishes only the exact change that was tested.</li>
         </ul>
         <p>No system is perfectly secure. If you find a weakness, please report it as described <a href="#reporting">below</a>.</p>

@@ -2,7 +2,7 @@
 // Boots the site in headless Chrome (via the DevTools protocol) and fails on CSP violations, script errors,
 // a map worker that cannot load, or missing UI. By default map tiles are NOT required to load; this checks the app
 // itself starts. With --tiles (or SMOKE_TILES=1) it also requires every Overture theme's archive to answer for the
-// release in app.js, and real tile data for base and divisions, with no map error: the weekly refresh uses this to
+// release in app.js, and real tile data for base and divisions, with no map error: the Overture refresh uses this to
 // prove a new release works before shipping it. With tiles it then flies to London, opens the transit view and
 // requires it to rebuild lines and stations from the real data: that view reads track names, connectors, rail flags
 // and stop tags, so a change in how the tiles carry them shows up here as an empty view.
