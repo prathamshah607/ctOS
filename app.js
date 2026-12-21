@@ -10,6 +10,14 @@ const S3_TILE_ROOT = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazona
 // `localhost` is for `npx wrangler pages dev`, which runs the function locally. Anywhere else (127.0.0.1, CI) there
 // is no function, so tiles come straight from S3.
 const TILE_ROOT = /(^|\.)ctos2k\.pages\.dev$|^localhost$/.test(globalThis.location?.hostname || '') ? `${globalThis.location.origin}/tiles` : S3_TILE_ROOT;
+// TILE_ROOT names each archive (map source URLs, cache keys) and never changes. tileRoot() is where requests go now:
+// the proxy, or S3 once the proxy has shown that Cloudflare's daily Functions quota is used up (see tileProxyExhausted).
+const TILE_PROXY = TILE_ROOT !== S3_TILE_ROOT;
+const TILE_DIRECT_UNTIL_KEY = 'ctos-tile-direct-until';
+let tileDirectUntil = 0;
+try { tileDirectUntil = Number(globalThis.localStorage?.getItem(TILE_DIRECT_UNTIL_KEY)) || 0; } catch {}
+function usingTileProxy() { return TILE_PROXY && Date.now() >= tileDirectUntil; }
+function tileRoot() { return usingTileProxy() ? TILE_ROOT : S3_TILE_ROOT; }
 const GLYPHS = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
 const FONT = ['Noto Sans Regular'];
 const TAXONOMY_CSV = './taxonomy.csv';
@@ -4495,8 +4503,10 @@ async function fetchLatestRelease(timeout = 5500) {
 
 // true when the release's tiles exist, false when Overture has removed them; throws when the network cannot tell.
 async function releaseHasTiles(release) {
-  const response = await fetch(`${TILE_ROOT}/${release}/base.pmtiles`, { headers: { Range: 'bytes=0-0' }, credentials: 'omit', signal: AbortSignal.timeout(4000) });
+  const viaProxy = usingTileProxy();
+  const response = await fetch(`${tileRoot()}/${release}/base.pmtiles`, { headers: { Range: 'bytes=0-0' }, credentials: 'omit', signal: AbortSignal.timeout(4000) });
   await response.body?.cancel();
+  if (viaProxy && tileProxyExhausted(response)) return releaseHasTiles(release);
   if (response.ok) return true;
   // S3 answers 403 or 404 for a removed release; 410 Gone is accepted too, as CDNs in front of it may send that.
   if (response.status === 403 || response.status === 404 || response.status === 410) return false;
@@ -4531,6 +4541,20 @@ const TILE_CACHE_TRIM_TO = 4000;
 const TILE_FETCH_RETRIES = 3;
 const TILE_RETRY_BASE_MS = 500;
 
+// The proxy marks every response it sends with x-tile-proxy. A /tiles/ response without it came from Cloudflare
+// itself: the account's daily Functions quota (100,000 requests on Workers Free) is used up, and Cloudflare is serving
+// a static page or an error page instead. Tiles then come straight from S3 until the quota resets at midnight UTC.
+function tileProxyExhausted(response) {
+  if (response.headers.get('x-tile-proxy') === '1') return false;
+  const midnight = new Date();
+  midnight.setUTCHours(24, 0, 0, 0);
+  tileDirectUntil = midnight.getTime();
+  try { localStorage.setItem(TILE_DIRECT_UNTIL_KEY, String(tileDirectUntil)); } catch {}
+  console.warn(`Tile proxy answered without its marker (HTTP ${response.status}); loading tiles directly from S3 until ${midnight.toISOString()}`);
+  return true;
+}
+class TileProxyExhausted extends Error {}
+
 function isRetryableTileError(error) {
   if (error?.name === 'AbortError') return false;
   if (error instanceof TypeError) return true; // "Failed to fetch": connection dropped or reset
@@ -4541,7 +4565,8 @@ function isRetryableTileError(error) {
 class CachingSource {
   constructor(url) {
     this.url = url;
-    this.network = new globalThis.pmtiles.FetchSource(url);
+    this.network = new globalThis.pmtiles.FetchSource(url.replace(TILE_ROOT, S3_TILE_ROOT));
+    this.mustReload = false;
     this.inflight = new Map();
     this.cachePromise = globalThis.caches ? globalThis.caches.open(TILE_CACHE_NAME).catch(() => null) : Promise.resolve(null);
   }
@@ -4589,11 +4614,13 @@ class CachingSource {
     });
   }
   // Retries transient failures (dropped connections, S3 5xx/429) with backoff; aborts and other errors pass straight through.
+  // A request the proxy cannot serve because the daily quota is used up is sent again straight to S3 at once.
   async fetchWithRetry(offset, length, signal, etag) {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.network.getBytes(offset, length, signal, etag);
+        return usingTileProxy() ? await this.proxyGetBytes(offset, length, signal, etag) : await this.network.getBytes(offset, length, signal, etag);
       } catch (error) {
+        if (error instanceof TileProxyExhausted) { attempt--; continue; }
         if (signal?.aborted || attempt >= TILE_FETCH_RETRIES || !isRetryableTileError(error)) throw error;
         const delay = TILE_RETRY_BASE_MS * 2 ** attempt * (0.75 + Math.random() * 0.5);
         console.warn(`Tile fetch failed (${error?.message || error}); retry ${attempt + 1}/${TILE_FETCH_RETRIES} in ${Math.round(delay)} ms`);
@@ -4604,6 +4631,34 @@ class CachingSource {
         });
       }
     }
+  }
+  // pmtiles' FetchSource.getBytes, plus the proxy marker check; FetchSource does not expose response headers.
+  async proxyGetBytes(offset, length, signal, etag) {
+    const headers = new Headers({ range: `bytes=${offset}-${offset + length - 1}` });
+    const ua = globalThis.navigator?.userAgent || '';
+    const cache = this.mustReload ? 'reload' : (/Windows/.test(ua) && /Chrome|Chromium|Edg|OPR|Brave/.test(ua) ? 'no-store' : undefined);
+    let response = await fetch(this.url, { signal, cache, headers });
+    if (tileProxyExhausted(response)) { await response.body?.cancel(); throw new TileProxyExhausted(); }
+    if (offset === 0 && response.status === 416) {
+      const range = response.headers.get('content-range');
+      if (!range?.startsWith('bytes */')) throw new Error('Missing content-length on 416 response');
+      headers.set('range', `bytes=0-${Number(range.slice(8)) - 1}`);
+      response = await fetch(this.url, { signal, cache: 'reload', headers });
+      if (tileProxyExhausted(response)) { await response.body?.cancel(); throw new TileProxyExhausted(); }
+    }
+    let responseEtag = response.headers.get('etag');
+    if (responseEtag?.startsWith('W/')) responseEtag = null;
+    if (response.status === 416 || (etag && responseEtag && responseEtag !== etag)) {
+      this.mustReload = true;
+      throw new globalThis.pmtiles.EtagMismatch(`Server returned non-matching ETag ${etag}`);
+    }
+    if (response.status >= 300) throw new Error(`Bad response code: ${response.status}`);
+    const size = response.headers.get('content-length');
+    if (response.status === 200 && (!size || Number(size) > length)) {
+      await response.body?.cancel();
+      throw new Error('Server returned no content-length header or content-length exceeding request.');
+    }
+    return { data: await response.arrayBuffer(), etag: responseEtag || undefined };
   }
   async store(cache, request, result) {
     try {
