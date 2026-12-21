@@ -91,6 +91,7 @@
         </div>
 
         <div class="map-status" id="map-status" role="status">Connecting to Overture tiles…</div>
+        <div class="transit-float" role="group" aria-label="Transit view"><button type="button" data-transit-show>Transit lines</button><button type="button" data-transit-exit>Exit transit</button></div>
 
         <section class="inspector hidden" id="inspector" aria-label="Feature details">
           <div class="inspector-head">
@@ -107,7 +108,7 @@
       <aside class="detail-sidebar" id="detail-sidebar" aria-label="Filter details" inert>
         <div class="detail-head">
           <div><div class="detail-eyebrow">FINE-TUNE</div><h2 id="detail-title">Details</h2></div>
-          <button class="icon-button" id="close-detail" type="button" aria-label="Close filter details" title="Close">×</button>
+          <div class="detail-actions"><button class="detail-tuck" id="tuck-detail" type="button" aria-label="Show the map. Transit view stays on." title="Show the map">Map</button><button class="icon-button" id="close-detail" type="button" aria-label="Close filter details" title="Close">×</button></div>
         </div>
         <div class="detail-body" id="detail-body"></div>
       </aside>

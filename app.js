@@ -1867,8 +1867,23 @@ function bindControls() {
   const isMobile = () => window.matchMedia('(max-width:760px)').matches;
   let activeDetail = '';
   const groundPanels = new Set(['landuse', 'regions', 'context']);
+  // Phones only: both sidebars are nearly full width, so the Transit panel can slide away to show the map (taking the
+  // layers sidebar with it) while the view stays on. The map then offers buttons to bring the panel back or exit.
+  const setTucked = on => {
+    const tuck = on && Boolean(activeDetail) && isMobile();
+    shell.classList.toggle('detail-tucked', tuck);
+    detail.inert = !activeDetail || tuck;
+    if (tuck) {
+      const layers = document.getElementById('sidebar');
+      layers.classList.remove('open');
+      layers.inert = true;
+      document.getElementById('open-sidebar').setAttribute('aria-expanded', 'false');
+      setTimeout(() => map?.resize(), 260);
+    }
+  };
   const setDetail = (key, { focus = true } = {}) => {
     activeDetail = key;
+    shell.classList.remove('detail-tucked');
     setTransitView(key === 'transit');
     transitEntry.setAttribute('aria-expanded', String(key === 'transit'));
     shell.classList.toggle('detail-open', Boolean(key));
@@ -1896,6 +1911,8 @@ function bindControls() {
   };
   setDetail('', { focus: false });
   document.getElementById('close-detail').addEventListener('click', closeDetailPanel);
+  document.getElementById('tuck-detail').addEventListener('click', () => setTucked(true));
+  window.addEventListener('resize', () => { if (!isMobile() && shell.classList.contains('detail-tucked')) setTucked(false); });
   detail.addEventListener('keydown', event => { if (event.key === 'Escape') closeDetailPanel(); });
   document.addEventListener('ctos:idle', () => { scheduleTransitUpdate(); validateRegionFocus(); if (classKinds[activeDetail]) observeClasses(activeDetail); if (activeDetail === 'context' && state.topoTab === 'water') observeClasses('water'); if (groundPanels.has(activeDetail)) observeGround(); if (activeDetail === 'transportation') observeRoads(); if (activeDetail === 'buildings') observeBuildings(); });
   controls.addEventListener('change', event => {
@@ -1977,6 +1994,7 @@ function bindControls() {
     const master = event.target.closest('[data-cards-on],[data-cards-off]');
     if (master) { setCards(Object.keys(state.cards).filter(key => key !== 'transit'), master.dataset.cardsOn !== undefined); return; }
     if (event.target.closest('[data-open-places]')) { activeDetail === 'places' ? closeDetailPanel() : setDetail('places'); return; }
+    if (event.target.closest('[data-transit-show]') || event.target.closest('[data-open-transit]') && shell.classList.contains('detail-tucked')) { setTucked(false); document.getElementById('close-detail').focus(); return; }
     if (event.target.closest('[data-open-transit]')) { activeDetail === 'transit' ? closeDetailPanel() : setDetail('transit'); return; }
     if (event.target.closest('[data-transit-exit]')) { closeDetailPanel(); return; }
     const transitLine = event.target.closest('[data-transit-line]');

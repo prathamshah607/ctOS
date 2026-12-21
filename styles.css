@@ -605,3 +605,14 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .welcome-links{display:flex;gap:16px;margin-top:14px;font-size:10px}
 .welcome-links a{color:#aaa}.welcome-links a:hover{color:#e7ef1d}
 @media(max-width:480px){.welcome-body{padding:16px 16px 14px}.welcome h2{font-size:21px}.welcome-key{grid-template-columns:1fr}.welcome-actions{flex-direction:column-reverse;align-items:stretch}.welcome-start{padding:12px}}
+
+/* Phones: the Transit panel can slide away to show the map while the view stays on. */
+.detail-actions{display:flex;align-items:center;gap:6px}
+.detail-tuck,.transit-float{display:none}
+@media(max-width:760px){
+  .app-shell.transit-view .detail-tuck{display:block;height:34px;padding:0 12px;background:#e7ef1d;border:0;color:#080808;font-size:10px;font-weight:700;cursor:pointer}
+  .app-shell.detail-open.detail-tucked .detail-sidebar{transform:translateX(101%)}
+  .app-shell.transit-view.detail-tucked .transit-float{display:flex;position:absolute;left:11px;right:52px;bottom:40px;z-index:4;gap:8px}
+  .transit-float button{flex:1;min-height:40px;border:1px solid #e7ef1d;background:#080808ef;color:#eee;font-size:10px;font-weight:700;cursor:pointer}
+  .transit-float button[data-transit-show]{background:#e7ef1d;color:#080808}
+}
