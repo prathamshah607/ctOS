@@ -9,7 +9,8 @@ name: Weekly refresh
 #
 # A failure anywhere fails the run and pushes nothing. Visitors keep the release in VETTED_RELEASE, because the app
 # never follows Overture's newest release on its own. When Overture adds a value that a hand-written table in app.js
-# does not place yet, tests/vocabulary.test.cjs fails and names the table. Fix it locally, run
+# does not place yet (the transit view's rail classes, stop classes and rail flags included), tests/vocabulary.test.cjs
+# fails and names the table. A taxonomy.csv the app would misread stops scripts/update.mjs before anything is written. Fix it locally, run
 # `node scripts/update.mjs && node --test tests/*.test.cjs`, then commit.
 # Roll back a bad refresh with: git revert <commit>
 on:
@@ -79,7 +80,7 @@ jobs:
           grep -vE '^\s*(✔|ℹ)' "$RUNNER_TEMP/tests.txt" >> "$REFRESH_LOG" || true
           echo '```' >> "$REFRESH_LOG"
           exit "$status"
-      - name: Gate 3 - browser smoke test, with the new release's tiles
+      - name: Gate 3 - browser smoke test, with the new release's tiles and the transit view in central London
         if: steps.diff.outputs.changed == 'true'
         timeout-minutes: 5
         run: node scripts/smoke.mjs --tiles 2>&1 | tee -a "$REFRESH_LOG"
@@ -148,7 +149,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           { echo "Weekly refresh of Overture data and vendored libraries"; echo; cut -c1-300 "$RUNNER_TEMP/refresh/changes.txt" | head -40; echo;
-            echo "Gated by: file and line scope, unit/security/vocabulary tests, browser smoke test with the new tiles, refresh completeness."; } > "$RUNNER_TEMP/msg.txt"
+            echo "Gated by: file and line scope, unit/security/vocabulary tests, browser smoke test with the new tiles (transit view included), refresh completeness."; } > "$RUNNER_TEMP/msg.txt"
           git commit -F "$RUNNER_TEMP/msg.txt"
           # A plain push is rejected if master moved since the tested commit; that fails the run rather than
           # shipping a combination nobody tested. Re-run the workflow to refresh on top of the new master.

@@ -1,0 +1,53 @@
+name: Live site check
+# Runs the browser smoke test, with real tiles and the transit view, against the deployed site at ctos2k.pages.dev
+# instead of a local server. Local and CI runs serve the site from 127.0.0.1, so they cannot see what only the live
+# site gets: a tile host refusing requests from pages.dev (as tiles.overturemaps.org does), the _headers file the
+# host actually sends, or a deploy that never went out.
+#
+#   push      after each push to master, once Cloudflare Pages is serving that commit
+#   schedule  daily, because the tile host can change with no push here; this also covers the weekly refresh,
+#             whose own push does not start other workflows
+#
+# It first waits until the live app.js is byte-for-byte the checked-out one, so it tests this commit's deploy. A
+# live site that never catches up fails the run: the deploy is stuck or failed.
+on:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: live-check
+  cancel-in-progress: true
+env:
+  SITE: https://ctos2k.pages.dev
+defaults:
+  run:
+    shell: bash
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Wait until the live site serves this commit
+        timeout-minutes: 12
+        run: |
+          want=$(sha256sum app.js | cut -d' ' -f1)
+          for attempt in $(seq 1 40); do
+            got=$(curl -fsS -m 20 -H 'Cache-Control: no-cache' "$SITE/app.js?v=$GITHUB_SHA-$attempt" | sha256sum | cut -d' ' -f1 || true)
+            if [ "$got" = "$want" ]; then echo "Live site serves ${GITHUB_SHA::7}."; exit 0; fi
+            sleep 15
+          done
+          echo "::error title=Live site is not serving this commit::After 10 minutes $SITE/app.js still differs from ${GITHUB_SHA::7}. Check the Cloudflare Pages deploy."
+          exit 1
+      - name: Smoke test the live site, with real tiles and the transit view
+        timeout-minutes: 5
+        run: SMOKE_URL="$SITE/" node scripts/smoke.mjs --tiles

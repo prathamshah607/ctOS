@@ -149,14 +149,58 @@ const mdx = await (await get('https://raw.githubusercontent.com/OvertureMaps/doc
 const taxonomyRelease = mdx.match(/CSV files for the `(\d{4}-\d{2}-\d{2}\.\d+)` release/)?.[1] || fail('Could not find the taxonomy release in the Overture docs; update scripts/update.mjs');
 const csv = (await (await get(`https://labs.overturemaps.org/web-tools/taxonomy-explorer/taxonomy/${taxonomyRelease}/taxonomy.csv`)).text()).replace(/\r\n/g, '\n').trim();
 const lines = csv.split('\n');
-if (lines[0] !== 'taxonomy,primary,displayName,level,isBasic,basicCategory' || lines.length < 1000) fail('Downloaded taxonomy.csv has an unexpected shape; refusing to use it.');
+const taxonomy = checkTaxonomy(csv);
 const previousCsv = exists('taxonomy.csv') ? read('taxonomy.csv') : '';
 const previousRows = previousCsv ? previousCsv.trim().split(/\r?\n/).length : 0;
 if (previousRows && lines.length < previousRows * 0.9) fail(`Safety stop: taxonomy shrank from ${previousRows} to ${lines.length} rows. Review by hand.`);
-if (previousCsv.trim() !== csv) changes.push(`Places taxonomy → ${taxonomyRelease} (${lines.length - 1} categories)`);
+if (previousCsv.trim() !== csv) changes.push(`Places taxonomy → ${taxonomyRelease} (${taxonomy.length} categories)`);
 stage('taxonomy.csv', `${csv}\n`);
-const placeGroups = lines.slice(1).map(line => line.split(',')).filter(cols => cols[3] === '0').map(cols => ({ id: cols[1], label: cols[2] }));
+const placeGroups = taxonomy.filter(row => row.level === '0').map(row => ({ id: row.id, label: row.label }));
 if (!placeGroups.length || !placeGroups.every(group => VALUE_RE.test(group.id))) fail('Could not read the taxonomy\'s top-level groups');
+
+// Reads Overture's taxonomy CSV, quoted fields included, and stops on anything the app would drop or misplace: the
+// app keeps only rows whose id matches its own pattern and builds the tree from each row's path, so a bad row would
+// leave a category or a whole branch out without an error. It also refuses a file smaller than the app accepts.
+function checkTaxonomy(text) {
+  const rows = [];
+  let row = [], field = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c === '"' && text[i + 1] === '"') { field += '"'; i++; } else if (c === '"') quoted = false; else field += c; }
+    else if (c === '"' && field === '') quoted = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+    else field += c;
+  }
+  if (quoted) fail('Downloaded taxonomy.csv ends inside a quoted field; refusing to use it.');
+  row.push(field); rows.push(row);
+  const [header, ...records] = rows;
+  if (header.join(',') !== 'taxonomy,primary,displayName,level,isBasic,basicCategory') fail(`Downloaded taxonomy.csv has an unexpected header (${header.join(',').slice(0, 120)}); refusing to use it.`);
+  const minRows = Number(app.match(/^const TAXONOMY_MIN_ROWS = (\d+);$/m)?.[1]) || fail('TAXONOMY_MIN_ROWS not found in app.js; update scripts/update.mjs');
+  if (records.length < minRows) fail(`Downloaded taxonomy.csv has ${records.length} categories; the app refuses fewer than ${minRows}. Review by hand.`);
+  const problems = [], parsed = [], ids = new Set();
+  records.forEach((record, index) => {
+    const at = `row ${index + 2}`;
+    if (record.length !== 6) { problems.push(`${at} has ${record.length} fields, not 6`); return; }
+    const [pathText, id, label, level, isBasic, basic] = record;
+    const trail = pathText.split(/\s*>\s*/);
+    if (!/^[a-z0-9_]+$/.test(id)) problems.push(`${at}: id "${id.slice(0, 40)}" is not lower_snake_case, so the app would drop it`);
+    else if (ids.has(id)) problems.push(`${at}: id "${id}" repeats`);
+    ids.add(id);
+    if (trail.at(-1) !== id) problems.push(`${at}: path "${pathText.slice(0, 80)}" does not end in its id "${id}"`);
+    if (level !== String(trail.length - 1)) problems.push(`${at}: level ${level} does not match its path depth ${trail.length - 1}`);
+    if (!label.trim() || label.length > 200) problems.push(`${at}: display name is empty or too long`);
+    if (!['true', 'false'].includes(isBasic)) problems.push(`${at}: isBasic is "${isBasic.slice(0, 20)}"`);
+    parsed.push({ id, label: label.trim(), level, trail, basic });
+  });
+  for (const row of parsed) {
+    const orphan = row.trail.slice(0, -1).find(parent => !ids.has(parent));
+    if (orphan) problems.push(`"${row.id}" sits under "${orphan}", which the taxonomy does not list`);
+    if (row.basic && !ids.has(row.basic)) problems.push(`"${row.id}" names basic category "${row.basic}", which the taxonomy does not list`);
+  }
+  if (problems.length) fail(`Downloaded taxonomy.csv failed ${problems.length} checks, refusing to use it: ${problems.slice(0, 5).join('; ')}`);
+  return parsed;
+}
 
 const schema = {
   release: latest,
@@ -166,6 +210,7 @@ const schema = {
   roadSurface: values(segment, 'RoadSurface'),
   roadFlag: values(segment, 'RoadFlag'),
   railClass: values(segment, 'RailClass'),
+  railFlag: values(segment, 'RailFlag'),
   segmentSubtype: segmentSubtypes,
   buildingSubtype: values(building, 'BuildingSubtype'),
   buildingClass: values(building, 'BuildingClass'),
@@ -183,7 +228,7 @@ const schema = {
   placeOperatingStatus: values(place, 'OperatingStatus'),
   placeGroups,
   taxonomyRelease,
-  taxonomyCount: lines.length - 1,
+  taxonomyCount: taxonomy.length,
   tileLayers: tiles,
 };
 const previous = exists('overture-schema.json') ? JSON.parse(read('overture-schema.json')) : {};
@@ -260,7 +305,7 @@ stage('vendor/versions.json', `${JSON.stringify(versions, null, 2)}\n`);
   const month = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${taxonomyRelease.slice(0, 10)}T00:00:00Z`));
   let readme = read('README.md');
   readme = replaceOnce(readme, /(The map opens on `)\d{4}-\d{2}-\d{2}\.\d+(`, the release)/, `$1${latest}$2`, 'vetted release in README.md');
-  readme = replaceOnce(readme, /[\d,]+-category Places taxonomy \([^)]*\)/, `${(lines.length - 1).toLocaleString('en-US')}-category Places taxonomy (${month})`, 'taxonomy summary in README.md');
+  readme = replaceOnce(readme, /[\d,]+-category Places taxonomy \([^)]*\)/, `${taxonomy.length.toLocaleString('en-US')}-category Places taxonomy (${month})`, 'taxonomy summary in README.md');
   readme = replaceOnce(readme, /for release `[\d.-]+`; SHA-256: `[0-9a-f]{64}`/, `for release \`${taxonomyRelease}\`; SHA-256: \`${sha}\``, 'taxonomy hash in README.md');
   for (const [name, { readme: label }] of Object.entries(LIBS)) {
     readme = replaceOnce(readme, new RegExp(`(${label} )\\d+\\.\\d+\\.\\d+(,| are vendored)`), `$1${versions[name]}$2`, `${label} version in README.md`);

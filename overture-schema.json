@@ -57,6 +57,16 @@
     "tram",
     "unknown"
   ],
+  "railFlag": [
+    "is_bridge",
+    "is_tunnel",
+    "is_under_construction",
+    "is_abandoned",
+    "is_covered",
+    "is_passenger",
+    "is_freight",
+    "is_disused"
+  ],
   "segmentSubtype": [
     "rail",
     "road",
