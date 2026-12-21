@@ -16,7 +16,7 @@ const release = fs.readFileSync(path.join(root, 'app.js'), 'utf8').match(/^const
 const THEMES = ['base', 'buildings', 'transportation', 'divisions', 'places', 'addresses'];
 const tileHits = new Map(); // theme -> count of successful responses for the vetted release
 const otherReleases = new Set();
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.csv': 'text/csv', '.tsv': 'text/tab-separated-values', '.ttf': 'font/ttf' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.csv': 'text/csv', '.tsv': 'text/tab-separated-values', '.ttf': 'font/ttf' };
 const server = http.createServer((req, res) => {
   const file = path.join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/$/, '/index.html'));
   if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404).end(); return; }

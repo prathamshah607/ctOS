@@ -4695,7 +4695,24 @@ function registerPmtilesArchives(protocol, release) {
   }
 }
 
+// First-visit welcome. "Don't show me this again" is remembered in localStorage; any way of closing saves the choice.
+const WELCOME_HIDDEN_KEY = 'ctos-welcome-hidden';
+function openWelcome() {
+  const dialog = document.getElementById('welcome');
+  if (!dialog?.showModal) return;
+  try { if (localStorage.getItem(WELCOME_HIDDEN_KEY) === '1') return; } catch { /* storage blocked: show it */ }
+  dialog.addEventListener('close', () => {
+    if (!document.getElementById('welcome-hide').checked) return;
+    try { localStorage.setItem(WELCOME_HIDDEN_KEY, '1'); } catch { /* private browsing */ }
+  });
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog || event.target.closest('[data-welcome-close]')) dialog.close();
+  });
+  dialog.showModal();
+}
+
 async function main() {
+  openWelcome();
   await loadOvertureSchema();
   buildControls(); bindControls(); renderTaxonomy();
   if (!globalThis.pmtiles?.Protocol) { setStatus('PMTiles library could not load. Check your connection.'); return; }
