@@ -4688,6 +4688,67 @@ function setStatus(text, visible = true) {
   element.classList.toggle('hidden', !visible);
 }
 
+// ---- Tile loading bar ------------------------------------------------------
+// The slim bar under the header runs from the moment the map starts loading data until it is idle (fully drawn), and
+// fills by the share of tiles in view that MapLibre has finished parsing. Downloads alone are not enough: tiles read
+// from the cache arrive at once, and most of the wait is the worker parsing them. It appears only when loading takes
+// longer than TILE_PROGRESS_SHOW_MS, so small pans over loaded tiles do not flash it.
+const TILE_PROGRESS_SHOW_MS = 120;
+const TILE_PROGRESS_HIDE_MS = 250;
+const TILE_PROGRESS_POLL_MS = 100;
+const tileProgress = { loading: false, shown: 0, showTimer: null, hideTimer: null, poll: null };
+
+// Share of in-view tiles that are loaded, from MapLibre internals (v6 tile managers); null when they are not there.
+function inViewTileFraction() {
+  const managers = map?.style?.tileManagers;
+  if (!managers) return null;
+  let total = 0;
+  let ready = 0;
+  for (const manager of Object.values(managers)) {
+    const tiles = manager?._inViewTiles?.getAllTiles?.();
+    if (!tiles) return null;
+    for (const tile of tiles) { total++; if (tile.state === 'loaded' || tile.state === 'errored') ready++; }
+  }
+  return total ? ready / total : null;
+}
+
+function startTileProgress() {
+  const bar = document.getElementById('tile-progress');
+  const p = tileProgress;
+  if (!bar || p.loading) return;
+  clearTimeout(p.hideTimer);
+  p.loading = true;
+  p.shown = 0.1;
+  bar.style.setProperty('--progress', String(p.shown));
+  p.showTimer = setTimeout(() => { p.showTimer = null; if (p.loading) bar.classList.add('active'); }, TILE_PROGRESS_SHOW_MS);
+  p.poll = setInterval(updateTileProgress, TILE_PROGRESS_POLL_MS);
+}
+
+function updateTileProgress() {
+  const bar = document.getElementById('tile-progress');
+  const p = tileProgress;
+  if (!bar || !p.loading) return;
+  if (map?.loaded() && !map.isMoving()) { finishTileProgress(); return; } // in case idle came before this pass
+  const fraction = inViewTileFraction();
+  // Without a fraction, creep towards 90% the way a browser's page-load bar does.
+  const target = fraction === null ? p.shown + (0.9 - p.shown) * 0.05 : 0.1 + 0.85 * fraction;
+  p.shown = Math.max(p.shown, Math.min(0.95, target)); // never moves backwards while one load runs
+  bar.style.setProperty('--progress', String(p.shown));
+}
+
+function finishTileProgress() {
+  const bar = document.getElementById('tile-progress');
+  const p = tileProgress;
+  if (!bar || !p.loading) return;
+  p.loading = false;
+  clearInterval(p.poll);
+  clearTimeout(p.showTimer);
+  p.showTimer = null;
+  if (!bar.classList.contains('active')) return;
+  bar.style.setProperty('--progress', '1');
+  p.hideTimer = setTimeout(() => bar.classList.remove('active'), TILE_PROGRESS_HIDE_MS);
+}
+
 // ---- Persistent tile cache -------------------------------------------------
 // Overture's S3 bucket sends no Cache-Control header, so browsers rarely reuse its byte-range responses.
 // This PMTiles source keeps every range it downloads (headers, directories, tile bytes) in the Cache API.
@@ -5036,6 +5097,8 @@ async function main() {
     console.error('Map error:', event.error);
     if (!hadTileError) { hadTileError = true; void recoverRelease(); setStatus(`Some map data did not load. Check your connection or try another city. (${String(event.error?.message || event.error || 'unknown error').slice(0, 160)})`); }
   });
+  map.on('dataloading', startTileProgress);
+  map.on('idle', finishTileProgress);
   map.on('movestart', cancelPrefetch);
   map.on('idle', schedulePrefetch);
   map.on('idle', updateTurnRestrictionMarkers);
