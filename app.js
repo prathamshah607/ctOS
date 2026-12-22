@@ -4741,8 +4741,8 @@ class CachingSource {
   cacheRequest(offset, length) { return new Request(`https://tile-cache.invalid/${encodeURIComponent(this.url)}/${offset}-${length}`); }
   async getBytes(offset, length, signal, etag) {
     const cache = await this.cachePromise;
-    if (!cache) return this.mergedFetch(offset, length, signal, etag);
     const request = this.cacheRequest(offset, length);
+    if (!cache) return this.sharedFetch(null, request, offset, length, signal, etag);
     try {
       const hit = await cache.match(request);
       if (hit) {
@@ -4753,14 +4753,18 @@ class CachingSource {
     signal?.throwIfAborted();
     return this.sharedFetch(cache, request, offset, length, signal, etag);
   }
-  // Concurrent callers (map tiles and prefetch) share one download; it is cancelled only when every caller has aborted.
+  // Concurrent callers (map tiles and prefetch) share one download. When every caller has aborted, a download still
+  // waiting for its merge pass is dropped, but one already sent runs to the end and is cached: that request has already
+  // counted against the proxy's daily quota, and the tile is usually next to where the map is going.
   sharedFetch(cache, request, offset, length, signal, etag) {
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
     const key = request.url;
     let entry = this.inflight.get(key);
     if (!entry) {
       const controller = new AbortController();
-      entry = { controller, refs: 0 };
-      entry.promise = this.mergedFetch(offset, length, controller.signal, etag).then(result => {
+      entry = { controller, refs: 0, sent: false };
+      const sentEntry = entry;
+      entry.promise = this.mergedFetch(offset, length, controller.signal, etag, () => { sentEntry.sent = true; }).then(result => {
         this.store(cache, request, result);
         return result;
       }).finally(() => { if (this.inflight.get(key) === entry) this.inflight.delete(key); });
@@ -4770,7 +4774,7 @@ class CachingSource {
     entry.refs++;
     return new Promise((resolve, reject) => {
       const onAbort = () => {
-        if (--entry.refs <= 0) { entry.controller.abort(); if (this.inflight.get(key) === entry) this.inflight.delete(key); }
+        if (--entry.refs <= 0 && !entry.sent) { entry.controller.abort(); if (this.inflight.get(key) === entry) this.inflight.delete(key); }
         reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
       };
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
@@ -4781,9 +4785,10 @@ class CachingSource {
     });
   }
   // Queues a range for the next merge pass (see TILE_MERGE_GAP). Each range is still cached under its own key.
-  mergedFetch(offset, length, signal, etag) {
+  // A range aborted before the pass is dropped; once sent (onSent), its signal is ignored and the download finishes.
+  mergedFetch(offset, length, signal, etag, onSent) {
     return new Promise((resolve, reject) => {
-      this.queue.push({ offset, length, signal, etag, resolve, reject });
+      this.queue.push({ offset, length, signal, etag, onSent, resolve, reject });
       this.flushTimer ??= setTimeout(() => this.flushQueue(), TILE_MERGE_WINDOW_MS);
     });
   }
@@ -4803,21 +4808,8 @@ class CachingSource {
       }
     }
     for (const { start, end, etag, items } of groups) {
-      if (items.length === 1) {
-        const [item] = items;
-        this.fetchWithRetry(item.offset, item.length, item.signal, item.etag).then(item.resolve, item.reject);
-        continue;
-      }
-      // One download for the whole run, cancelled only once every range in it has been aborted.
-      const controller = new AbortController();
-      let live = items.length;
-      for (const item of items) {
-        item.signal?.addEventListener('abort', () => {
-          item.reject(item.signal.reason ?? new DOMException('Aborted', 'AbortError'));
-          if (--live === 0) controller.abort();
-        }, { once: true });
-      }
-      this.fetchWithRetry(start, end - start, controller.signal, etag).then(
+      for (const item of items) item.onSent?.();
+      this.fetchWithRetry(start, end - start, undefined, etag).then(
         result => { for (const item of items) item.resolve({ ...result, data: result.data.slice(item.offset - start, item.offset - start + item.length) }); },
         error => { for (const item of items) item.reject(error); },
       );
@@ -4871,6 +4863,7 @@ class CachingSource {
     return { data: await response.arrayBuffer(), etag: responseEtag || undefined };
   }
   async store(cache, request, result) {
+    if (!cache) return;
     try {
       const headers = { 'content-type': 'application/octet-stream' };
       if (result.etag) headers['x-etag'] = result.etag;
