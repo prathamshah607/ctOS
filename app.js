@@ -426,7 +426,7 @@ const state = {
   topoTab: 'cover',
   roadColor: 'class',
   buildingMinHeight: 0,
-  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: true, roadLabels: true, divisionOutlines: true, bathymetry: false, landPoints: true, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: false, connectors: true, ferries: true, buildingParts: true, roofDetails: true },
+  options: { water: true, waterLabels: true, waterIntermittent: true, landCover: true, landUse: true, roadLabels: true, divisionOutlines: true, bathymetry: false, landPoints: true, divisionAreas: false, divisionBoundaries: true, divisionLabels: true, places: false, placeLabels: false, addresses: false, connectors: false, roadArrows: true, turnRestrictions: true, ferries: true, buildingParts: true, roofDetails: true },
   placeCategories: new Set(),
   placeGroup: '',
   placeQuery: '',
@@ -598,6 +598,15 @@ function roadFilter() {
   return ['all', ['==', ['get', 'subtype'], 'road'], selectionFilter('roads', 'class')];
 }
 
+// One-way roads. A rule that denies one heading for everyone along the whole road is serialised exactly like this in
+// the tiles, so a substring test finds it; partial or mode-specific rules carry more keys and do not match.
+// scripts/update.mjs reads this line and checks it against real tiles of each new Overture release before adopting it.
+const ONE_WAY_RULE_JSON = '{"access_type":"denied","when":{"heading":"HEADING"}}';
+const oneWayRule = heading => ['in', ONE_WAY_RULE_JSON.replace('HEADING', heading), ['to-string', ['coalesce', ['get', 'access_restrictions'], '']]];
+function oneWayFilter() {
+  return ['all', roadFilter(), ['any', oneWayRule('backward'), oneWayRule('forward')]];
+}
+
 function railFilter() {
   return ['all', ['==', ['get', 'subtype'], 'rail'], selectionFilter('rail', 'class')];
 }
@@ -725,7 +734,7 @@ function buildStyle(release) {
   return {
     version: 8,
     glyphs: GLYPHS,
-    sources: { ...Object.fromEntries(['base', 'buildings', 'transportation', 'divisions', 'places', 'addresses'].map(theme => [theme, source(theme, release)])), 'place-results': { type: 'geojson', data: EMPTY_FEATURES }, 'region-focus': { type: 'geojson', data: EMPTY_FEATURES }, ...Object.fromEntries(['transit-lines', 'transit-stations', 'transit-stops'].map(id => [id, { type: 'geojson', data: EMPTY_FEATURES }])) },
+    sources: { ...Object.fromEntries(['base', 'buildings', 'transportation', 'divisions', 'places', 'addresses'].map(theme => [theme, source(theme, release)])), 'place-results': { type: 'geojson', data: EMPTY_FEATURES }, 'region-focus': { type: 'geojson', data: EMPTY_FEATURES }, 'turn-highlight': { type: 'geojson', data: EMPTY_FEATURES }, 'turn-restrictions': { type: 'geojson', data: EMPTY_FEATURES }, ...Object.fromEntries(['transit-lines', 'transit-stations', 'transit-stops'].map(id => [id, { type: 'geojson', data: EMPTY_FEATURES }])) },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#172b2c' } },
       { id: 'land', type: 'fill', source: 'base', 'source-layer': 'land', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#243936' } },
@@ -751,6 +760,9 @@ function buildStyle(release) {
       { id: 'rail-casing', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: railFilter(), paint: { 'line-color': '#102125', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2, 17, 6] } },
       { id: 'rail', type: 'line', source: 'transportation', 'source-layer': 'segment', filter: railFilter(), paint: { 'line-color': colorExpression('rail'), 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 17, 3], 'line-opacity': 0.96 } },
       { id: 'connectors', type: 'circle', source: 'transportation', 'source-layer': 'connector', minzoom: 15, layout: { visibility: 'none' }, paint: { 'circle-color': '#d9f09c', 'circle-radius': 2.2, 'circle-stroke-color': '#182b2d', 'circle-stroke-width': 1 } },
+      { id: 'turn-highlight', type: 'line', source: 'turn-highlight', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'role'], 'to', '#ff5a4f', '#e7ef1d'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 4, 17, 9], 'line-opacity': 0.8 } },
+      { id: 'road-arrows', type: 'symbol', source: 'transportation', 'source-layer': 'segment', filter: oneWayFilter(), minzoom: 15, layout: { visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 80, 'icon-image': 'oneway-arrow', 'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.8, 18, 1.3], 'icon-rotate': ['case', oneWayRule('forward'), 180, 0], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true }, paint: { 'icon-color': '#172729', 'icon-opacity': 0.85 } },
+      { id: 'turn-restrictions', type: 'symbol', source: 'turn-restrictions', minzoom: 15, layout: { visibility: 'none', 'icon-image': 'no-turn', 'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.7, 18, 1], 'icon-allow-overlap': true, 'icon-ignore-placement': true }, paint: {} },
       { id: 'road-labels', type: 'symbol', source: 'transportation', 'source-layer': 'segment', filter: roadFilter(), minzoom: 12, layout: { 'symbol-placement': 'line', 'text-field': englishNameExpression(), 'text-font': FONT, 'text-size': 10, 'text-padding': 7 }, paint: { 'text-color': '#dce7d7', 'text-halo-color': '#203233', 'text-halo-width': 1.6 } },
       { id: 'building-footprints', type: 'fill', source: 'buildings', 'source-layer': 'building', filter: buildingFilter(), paint: { 'fill-color': buildingColor(), 'fill-opacity': ['case', ['==', ['get', 'is_underground'], true], 0.3, 0.84], 'fill-outline-color': '#263535' } },
       { id: 'building-part-footprints', type: 'fill', source: 'buildings', 'source-layer': 'building_part', filter: lf['building-part-footprints'], layout: { visibility: 'none' }, paint: { 'fill-color': '#b9d7c9', 'fill-opacity': 0.42, 'fill-outline-color': '#d8efdf' } },
@@ -803,6 +815,7 @@ function themedStyle(release) {
   paint('division-boundaries', { 'line-color': p.outline, 'line-opacity': p.light ? .8 : .7 });
   paint('road-casing', { 'line-color': p.roadEdge });
   paint('roads', { 'line-color': roadColor() });
+  paint('road-arrows', { 'icon-color': p.roadEdge });
   paint('ferries', { 'line-color': p.accent });
   paint('rail-casing', { 'line-color': p.railEdge });
   paint('rail', { 'line-color': category('rail') });
@@ -843,7 +856,7 @@ const cardLayers = {
   buildings: ['building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick'],
   landuse: ['land-use', 'land-use-points', 'land-use-lines'],
   regions: ['division-areas', 'division-focus', 'division-boundaries', 'division-outlines', 'division-labels'],
-  transportation: ['road-casing', 'roads', 'road-labels', 'ferries', 'rail-casing', 'rail', 'connectors'],
+  transportation: ['road-casing', 'roads', 'turn-highlight', 'road-arrows', 'turn-restrictions', 'road-labels', 'ferries', 'rail-casing', 'rail', 'connectors'],
   facilities: ['facility-areas', 'facility-lines', 'facility-points'],
   places: ['places-fetch', 'places', 'place-labels'],
   context: ['land-cover', 'bathymetry', 'water-fill', 'water-lines', 'water-points', 'water-body-labels', 'waterway-labels', 'land-points', 'land-lines', 'land-detail-labels', 'addresses'],
@@ -874,6 +887,7 @@ function layerVisibility() {
     'division-boundaries': regions && o.divisionBoundaries, 'division-labels': regions && o.divisionLabels,
     'division-focus': on('regions') && Boolean(state.regionFocus),
     'road-casing': roads, roads, 'road-labels': roads && o.roadLabels,
+    'road-arrows': roads && o.roadArrows, 'turn-restrictions': roads && o.turnRestrictions, 'turn-highlight': on('transportation'),
     'rail-casing': rail, rail, ferries: on('transportation') && o.ferries, connectors: on('transportation') && o.connectors,
     'facility-areas': facilities, 'facility-lines': facilities, 'facility-points': facilities,
     'places-fetch': places, places, 'place-labels': places && o.placeLabels,
@@ -920,6 +934,7 @@ function applyState() {
   map.setPaintProperty('building-shaped-walls', 'fill-extrusion-color', buildingColor());
   map.setPaintProperty('building-part-shaped-walls', 'fill-extrusion-color', buildingColor(true));
   for (const id of ['road-casing', 'roads', 'road-labels']) map.setFilter(id, roadFilter());
+  map.setFilter('road-arrows', oneWayFilter());
   for (const id of ['rail-casing', 'rail']) map.setFilter(id, railFilter());
   const facilities = facilityFilter();
   for (const [id, geometry] of [['facility-areas', 'Polygon'], ['facility-lines', 'LineString'], ['facility-points', 'Point']]) {
@@ -1164,7 +1179,7 @@ function buildControls() {
       <div class="transport-section"><div class="transport-heading"><strong>ROADWAYS</strong><span class="mini-actions"><button type="button" data-all="roads">All</button><button type="button" data-none="roads">None</button></span></div>${layerItems('roads', groups.roads.items)}</div>
       <div class="transport-section"><div class="transport-heading"><strong>RAILWAYS</strong><span class="mini-actions"><button type="button" data-subset-all="railway">All</button><button type="button" data-subset-none="railway">None</button></span></div>${layerItems('rail', railways)}</div>
       <div class="transport-section"><div class="transport-heading"><strong>TRANSIT LINES</strong><span class="mini-actions"><button type="button" data-subset-all="transit">All</button><button type="button" data-subset-none="transit">None</button></span></div>${layerItems('rail', transit)}</div>
-      <div class="transport-section"><div class="transport-heading"><strong>OTHER NETWORKS</strong></div><div class="card-options">${optionMarkup('roadLabels', 'Road names', true)}${optionMarkup('ferries', 'Ferry routes', true)}${optionMarkup('connectors', 'Road connectors (zoom 15+)', true)}</div></div>
+      <div class="transport-section"><div class="transport-heading"><strong>OTHER NETWORKS</strong></div><div class="card-options">${optionMarkup('roadLabels', 'Road names', true)}${optionMarkup('ferries', 'Ferry routes', true)}${optionMarkup('roadArrows', 'One-way arrows (zoom 15+)', true)}${optionMarkup('turnRestrictions', 'Turn restrictions (zoom 15+)', true)}${optionMarkup('connectors', 'Road connectors (zoom 15+)', true)}</div></div>
       ${detailLink('transportation', 'Colour roads by speed, surface…')}
     </div>
   </section>`;
@@ -2155,7 +2170,7 @@ function bindControls() {
   closeSidebar.addEventListener('click', () => setSidebarOpen(false));
   window.addEventListener('resize', syncSidebar);
   syncSidebar();
-  document.getElementById('close-inspector').addEventListener('click', () => document.getElementById('inspector').classList.add('hidden'));
+  document.getElementById('close-inspector').addEventListener('click', () => { document.getElementById('inspector').classList.add('hidden'); setTurnHighlight(); });
   document.getElementById('mode-2d').addEventListener('click', () => setMode(false));
   document.getElementById('mode-3d').addEventListener('click', () => setMode(true));
 }
@@ -3418,6 +3433,7 @@ function renderSegmentInspector(properties, feature, content) {
       connections.append(card);
     });
   }
+  if (isRoad) renderTurnRestrictions(content, properties, selfId);
 }
 
 function inspectorRelatedSegments(connectorId) {
@@ -3440,6 +3456,145 @@ function renderConnectorInspector(properties, feature, content) {
   else inspectorFact(section, 'Segments here', String(related.length));
   related.forEach(segment => inspectorButton(section, segmentLabel(segment.properties),
     [segment.properties?.subtype, segment.properties?.class].filter(Boolean).map(humanize).join(' · '), () => showInspector(segment)));
+  renderJunctionTurnRestrictions(content, properties.id || feature.id);
+}
+
+// ---- Turn restrictions ------------------------------------------------------------------------------------------
+// A road's prohibited_transitions list the moves it forbids: from this road, through a connector, onto the roads in
+// `sequence`. The map marks each such junction; the inspector spells out the moves and draws them.
+function turnRestrictionWho(when = {}) {
+  return [...placeList(when.mode), ...placeList(when.using), ...placeList(when.recognized)].filter(item => typeof item === 'string')
+    .map(item => accessWords[item] || humanize(item.replace(/^as_/, '')).toLowerCase());
+}
+
+function turnRestrictionRules(properties) {
+  return placeList(properties?.prohibited_transitions).filter(rule => rule && typeof rule === 'object' && placeList(rule.sequence).length);
+}
+
+function describeTurnRestriction(rule, fromId, segmentsById) {
+  const steps = placeList(rule.sequence);
+  const names = steps.map(step => { const target = segmentsById.get(step?.segment_id); return target ? segmentLabel(target.properties) : 'a road outside the loaded map'; });
+  const title = steps.length === 1 && steps[0]?.segment_id === fromId ? 'No U-turn' : `No turn onto ${names.join(', then ')}`;
+  const when = rule.when || {};
+  const who = turnRestrictionWho(when);
+  const detail = [
+    when.heading === 'forward' ? 'Travelling along the drawn direction' : when.heading === 'backward' ? 'Travelling against the drawn direction' : '',
+    who.length ? `applies to ${who.join(', ')}` : 'applies to everyone',
+    when.during ? String(when.during) : '',
+    !ruleCoversAll(rule) ? inspectorRangeText(rule.between) : '',
+  ].filter(Boolean).join(' · ');
+  return { title, detail };
+}
+
+const turnSegmentsById = segments => { const byId = new Map(); for (const segment of segments) { const id = inspectorFeatureId(segment); if (id && !byId.has(id)) byId.set(id, segment); } return byId; };
+
+// Draws the road a restriction starts on and the roads it forbids. Called with no ids to clear it.
+function setTurnHighlight(fromIds = [], toIds = []) {
+  const source = map?.getSource?.('turn-highlight');
+  if (!source) return;
+  if (!fromIds.length && !toIds.length) { source.setData(EMPTY_FEATURES); return; }
+  const roles = new Map([...fromIds.map(id => [id, 'from']), ...toIds.map(id => [id, 'to'])]);
+  const features = inspectorLoaded('transportation', 'segment').filter(segment => roles.has(inspectorFeatureId(segment)) && segment.geometry)
+    .map(segment => ({ type: 'Feature', geometry: segment.geometry, properties: { role: roles.get(inspectorFeatureId(segment)) } }));
+  source.setData({ type: 'FeatureCollection', features });
+}
+
+function renderTurnRestrictions(content, properties, selfId) {
+  const rules = turnRestrictionRules(properties);
+  if (!rules.length) return;
+  const section = inspectorSection(content, 'Turn restrictions');
+  section.append(inspectorElement('p', 'feature-section-intro', `${rules.length} move${rules.length === 1 ? '' : 's'} not allowed from this road. Drawn on the map: this road in yellow, where you can't go in red.`));
+  const segmentsById = turnSegmentsById(inspectorLoaded('transportation', 'segment'));
+  const toIds = new Set();
+  for (const rule of rules) {
+    const { title, detail } = describeTurnRestriction(rule, selfId, segmentsById);
+    const target = segmentsById.get(placeList(rule.sequence).at(-1)?.segment_id);
+    placeList(rule.sequence).forEach(step => step?.segment_id && step.segment_id !== selfId && toIds.add(step.segment_id));
+    if (target && inspectorFeatureId(target) !== selfId) inspectorButton(section, title, detail, () => showInspector(target));
+    else {
+      const card = inspectorElement('div', 'feature-connector-card');
+      card.append(inspectorElement('strong', '', title));
+      card.append(inspectorElement('span', 'feature-meets', detail));
+      section.append(card);
+    }
+  }
+  setTurnHighlight(selfId ? [selfId] : [], [...toIds]);
+}
+
+function renderJunctionTurnRestrictions(content, connectorId) {
+  if (!connectorId) return;
+  const segments = inspectorLoaded('transportation', 'segment');
+  const segmentsById = turnSegmentsById(segments);
+  const moves = [];
+  for (const segment of segmentsById.values()) {
+    for (const rule of turnRestrictionRules(segment.properties)) if (placeList(rule.sequence)[0]?.connector_id === connectorId) moves.push({ segment, rule });
+  }
+  if (!moves.length) return;
+  const section = inspectorSection(content, 'Turn restrictions here');
+  section.append(inspectorElement('p', 'feature-section-intro', `${moves.length} move${moves.length === 1 ? '' : 's'} not allowed at this junction. Drawn on the map: the road you come from in yellow, where you can't go in red.`));
+  const fromIds = new Set(), toIds = new Set();
+  for (const { segment, rule } of moves) {
+    const fromId = inspectorFeatureId(segment);
+    fromIds.add(fromId);
+    placeList(rule.sequence).forEach(step => step?.segment_id && step.segment_id !== fromId && toIds.add(step.segment_id));
+    const { title, detail } = describeTurnRestriction(rule, fromId, segmentsById);
+    inspectorButton(section, `From ${segmentLabel(segment.properties)}: ${title.replace(/^No/, 'no')}`, detail, () => showInspector(segment));
+  }
+  setTurnHighlight([...fromIds], [...toIds].filter(id => !fromIds.has(id)));
+}
+
+// The junction markers: one per connector that some loaded road forbids a move through. Rebuilt when the map settles.
+let turnMarkerKey = '';
+function updateTurnRestrictionMarkers() {
+  const source = map?.getSource?.('turn-restrictions');
+  if (!source) return;
+  const clear = () => { if (turnMarkerKey) { turnMarkerKey = ''; source.setData(EMPTY_FEATURES); } };
+  if (!layerVisibility()['turn-restrictions'] || map.getZoom() < 15) { clear(); return; }
+  let segments, connectors;
+  const vias = new Map();
+  try { segments = map.querySourceFeatures('transportation', { sourceLayer: 'segment', filter: ['has', 'prohibited_transitions'] }) || []; } catch { segments = []; }
+  for (const segment of segments) for (const rule of turnRestrictionRules(segment.properties)) {
+    const via = placeList(rule.sequence)[0]?.connector_id;
+    if (via) vias.set(via, true);
+  }
+  if (!vias.size) { clear(); return; }
+  try { connectors = map.querySourceFeatures('transportation', { sourceLayer: 'connector', filter: ['in', ['get', 'id'], ['literal', [...vias.keys()]]] }) || []; } catch { connectors = []; }
+  const points = new Map();
+  for (const connector of connectors) {
+    const id = inspectorFeatureId(connector);
+    if (id && !points.has(id) && connector.geometry?.type === 'Point') points.set(id, connector.geometry.coordinates);
+  }
+  const key = [...points.keys()].sort().join();
+  if (key === turnMarkerKey) return;
+  turnMarkerKey = key;
+  source.setData({ type: 'FeatureCollection', features: [...points].map(([id, coordinates]) => ({ type: 'Feature', geometry: { type: 'Point', coordinates }, properties: { id } })) });
+}
+
+function openTurnJunction(marker) {
+  const id = marker.properties?.id;
+  const loaded = inspectorLoaded('transportation', 'connector').find(item => inspectorFeatureId(item) === id);
+  showInspector(loaded || { type: 'Feature', source: 'transportation', __inspectorLayer: 'connector', geometry: marker.geometry, properties: { id } });
+}
+
+// Icons drawn on a canvas: the one-way arrow is a signed-distance image so the palette can colour it.
+function addMapIcon(id) {
+  if (!map || map.hasImage(id) || !['oneway-arrow', 'no-turn'].includes(id)) return;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (id === 'oneway-arrow') {
+    canvas.width = 48; canvas.height = 28;
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.moveTo(4, 10); ctx.lineTo(26, 10); ctx.lineTo(26, 2); ctx.lineTo(44, 14); ctx.lineTo(26, 26); ctx.lineTo(26, 18); ctx.lineTo(4, 18);
+    ctx.closePath(); ctx.fill();
+  } else {
+    canvas.width = 36; canvas.height = 36;
+    ctx.fillStyle = '#d93a32'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(18, 18, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(9, 15, 18, 6);
+  }
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  map.addImage(id, { width: canvas.width, height: canvas.height, data: image.data }, { pixelRatio: 2, sdf: id === 'oneway-arrow' });
 }
 
 // ---- Source tags and links --------------------------------------------------------------------------------------
@@ -3731,6 +3886,7 @@ function renderOtherInspector(type, properties, feature, parent, content) {
 }
 
 function showInspector(feature, lngLat = null) {
+  setTurnHighlight();
   let properties = feature.properties || {};
   let type = properties.__overture_type || feature.sourceLayer || feature.__inspectorLayer || feature.layer?.['source-layer'] || 'feature';
   const building = type === 'building' || type === 'building_part' ? inspectorBuilding(feature, type, lngLat) : null;
@@ -4842,6 +4998,8 @@ async function main() {
   });
   map.on('movestart', cancelPrefetch);
   map.on('idle', schedulePrefetch);
+  map.on('idle', updateTurnRestrictionMarkers);
+  map.on('styleimagemissing', event => addMapIcon(event.id));
   map.on('idle', () => document.dispatchEvent(new Event('ctos:idle')));
   const updateCoordinates = () => {
     const { lat, lng } = map.getCenter();
@@ -4857,12 +5015,14 @@ async function main() {
   });
   map.on('click', event => {
     if (transitClick(event)) return;
+    const junction = map.getLayer('turn-restrictions') && map.queryRenderedFeatures(event.point, { layers: ['turn-restrictions'] })[0];
+    if (junction) { openTurnJunction(junction); return; }
     const layerIds = ['places', 'facility-points', 'facility-lines', 'facility-areas', 'building-part-shaped-pick', 'building-shaped-pick', 'building-part-shaped-walls', 'building-shaped-walls', 'building-part-extrusions', 'building-extrusions', 'building-part-footprints', 'building-footprints', 'connectors', 'rail', 'roads', 'ferries', 'addresses', 'division-areas', 'division-boundaries', 'water-points', 'waterway-labels', 'water-body-labels', 'water-lines', 'water-fill', 'bathymetry', 'land-points', 'land-lines', 'land-detail-labels', 'land-use-points', 'land-use-lines', 'land-use', 'land-cover'].filter(id => map.getLayer(id));
     const hits = map.queryRenderedFeatures(event.point, { layers: layerIds });
     if (hits.length) showInspector(hits[0], [event.lngLat.lng, event.lngLat.lat]);
   });
   map.on('mousemove', event => {
-    const hits = map.queryRenderedFeatures(event.point, { layers: ['transit-stations', 'transit-stops', 'transit-lines', 'transit-ferry-lines', 'places', 'building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick', 'roads', 'rail', 'water-points', 'water-lines', 'connectors', 'facility-points'].filter(id => map.getLayer(id)) });
+    const hits = map.queryRenderedFeatures(event.point, { layers: ['turn-restrictions', 'transit-stations', 'transit-stops', 'transit-lines', 'transit-ferry-lines', 'places', 'building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick', 'roads', 'rail', 'water-points', 'water-lines', 'connectors', 'facility-points'].filter(id => map.getLayer(id)) });
     map.getCanvas().style.cursor = hits.length ? 'pointer' : '';
   });
 }

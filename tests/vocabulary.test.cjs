@@ -93,7 +93,7 @@ test('every field the map style reads exists in the tiles', () => {
 test('fields the app reads in JavaScript exist in the tiles', () => {
   // Reads outside the map style: inspectors, legends, roof meshes, place search and region measurement.
   const reads = {
-    'transportation/segment': ['class', 'subtype', 'subclass', 'speed_limits', 'road_surface', 'road_flags', 'connectors', 'routes', 'names', 'rail_flags', 'level_rules', 'subclass_rules', 'width_rules', 'access_restrictions', 'destinations'],
+    'transportation/segment': ['class', 'subtype', 'subclass', 'speed_limits', 'road_surface', 'road_flags', 'connectors', 'routes', 'names', 'rail_flags', 'level_rules', 'subclass_rules', 'width_rules', 'access_restrictions', 'destinations', 'prohibited_transitions'],
     'buildings/building': ['subtype', 'class', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'roof_orientation', 'roof_color', 'roof_material', 'facade_color', 'facade_material', 'has_parts', 'is_underground', 'num_floors_underground', '@height_source', '@geometry_source', 'names'],
     'buildings/building_part': ['building_id', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'facade_material', 'facade_color', '@height_source', 'names'],
     'places/place': ['taxonomy', 'basic_category', 'operating_status', 'confidence', 'brand', 'names', 'addresses', 'websites', 'socials', 'phones', 'emails'],
@@ -241,4 +241,27 @@ test('transit: the tile fields it reads exist', () => {
 
 test('the bundled taxonomy is large enough for the app to accept it', () => {
   assert.ok(schema.taxonomyCount >= evaluate('TAXONOMY_MIN_ROWS'), `taxonomy.csv has ${schema.taxonomyCount} categories; the app rejects fewer than ${evaluate('TAXONOMY_MIN_ROWS')}`);
+});
+
+test('one-way arrows and turn restrictions read road-rule fields and values Overture defines', () => {
+  const rules = schema.segmentRules;
+  assert.ok(rules && schema.accessType && schema.heading, 'overture-schema.json has no segmentRules, accessType or heading; run node scripts/update.mjs');
+  const need = (list, values, what) => {
+    const missing = values.filter(value => !list.includes(value));
+    assert.deepEqual(missing, [], `${what} no longer has ${missing.join(', ')}; update app.js (one-way arrows, describeAccessRule, turn restrictions)`);
+  };
+  need(schema.accessType, ['denied'], 'AccessType');
+  need(schema.heading, ['forward', 'backward'], 'Heading');
+  need(rules.accessRule, ['access_type', 'when', 'between'], 'AccessRule');
+  need(rules.accessWhen, ['heading', 'mode', 'using', 'recognized', 'during'], 'AccessRule.when');
+  need(rules.transitionRule, ['sequence', 'when', 'between'], 'ProhibitedTransitionRule');
+  need(rules.transitionWhen, ['heading', 'mode', 'using', 'recognized', 'during'], 'ProhibitedTransitionRule.when');
+  need(rules.transitionStep, ['connector_id', 'segment_id'], 'ProhibitedTransitionSequenceEntry');
+  // The text the arrow filter searches for must be a valid rule: it may use only fields and values the schema has.
+  for (const heading of schema.heading) {
+    const rule = JSON.parse(evaluate('ONE_WAY_RULE_JSON').replace('HEADING', heading));
+    need(rules.accessRule, Object.keys(rule), 'AccessRule');
+    need(rules.accessWhen, Object.keys(rule.when), 'AccessRule.when');
+    need(schema.accessType, [rule.access_type], 'AccessType');
+  }
 });

@@ -7,6 +7,9 @@
 //   2. overture-schema.json: every class / subtype / material / flag list the app filters or classifies on, read from
 //      Overture's published JSON schemas at the exact schema version that release was built with, plus the
 //      taxonomy's top-level groups. The app loads it at startup.
+//      Also the shape of the road rules the one-way arrows and turn restrictions read (`segmentRules`), and a probe of
+//      real transportation tiles: a release whose tiles no longer spell one-way rules the way app.js searches for
+//      them, or whose turn restrictions no longer parse or point at connectors, stops the refresh.
 //   3. The offline fallback copies of the flat class lists in app.js.
 //   4. taxonomy.csv: Overture's official Places taxonomy, for the release the docs name.
 //   5. Vendored libraries in vendor/: the newest stable release within the SAME major version that has been public
@@ -223,6 +226,141 @@ function checkTaxonomy(text) {
   return parsed;
 }
 
+// The road rules one-way arrows and turn restrictions read: the field names of each rule, its `when` scope and a
+// turn restriction's sequence step, as Overture's schema defines them. tests/vocabulary.test.cjs checks app.js
+// against them, so a renamed field fails the refresh instead of silently emptying the arrows or the restrictions.
+function segmentRuleFields(name) {
+  const fields = Object.keys(segment[name]?.properties || {}).sort();
+  if (!fields.length || !fields.every(v => VALUE_RE.test(v))) fail(`Schema definition ${name} is missing or has no fields in schema ${schemaVersion}; update scripts/update.mjs`);
+  return fields;
+}
+function segmentRuleRef(name, field) {
+  const find = node => (node && typeof node === 'object' ? (typeof node.$ref === 'string' ? node.$ref : Object.values(node).map(find).find(Boolean)) : undefined);
+  const ref = find(segment[name]?.properties?.[field]);
+  return ref?.startsWith('#/$defs/') ? ref.slice(8) : fail(`Schema ${name}.${field} no longer points at a definition in schema ${schemaVersion}; update scripts/update.mjs`);
+}
+const segmentRules = {
+  accessRule: segmentRuleFields('AccessRule'),
+  accessWhen: segmentRuleFields(segmentRuleRef('AccessRule', 'when')),
+  transitionRule: segmentRuleFields('ProhibitedTransitionRule'),
+  transitionWhen: segmentRuleFields(segmentRuleRef('ProhibitedTransitionRule', 'when')),
+  transitionStep: segmentRuleFields(segmentRuleRef('ProhibitedTransitionRule', 'sequence')),
+};
+
+// Probe of real transportation tiles. The app finds one-way roads by searching each road's access_restrictions text
+// for ONE_WAY_RULE_JSON, so it depends on how Overture serialises the rule (key order, spacing), which no schema
+// states. A few dense city tiles are read and every whole-length, everyone one-way rule in them must match that text.
+// Turn restrictions must parse, name a connector and a segment at each step, and mostly name connectors the same tile
+// carries (the map draws the marker at that connector). Too few of either means the data moved somewhere else.
+const PROBE_TILES = [[51.5145, -0.105], [40.7484, -73.9857], [18.9322, 72.8347], [35.6812, 139.7671]]; // London, New York, Mumbai, Tokyo
+const PROBE_MIN_ONE_WAY = 50, PROBE_MIN_TRANSITIONS = 10, PROBE_MIN_VIA_FOUND = 0.8;
+
+const varint = (bytes, state) => { let value = 0, shift = 0, byte; do { byte = bytes[state.i++]; value += (byte & 0x7f) * 2 ** shift; shift += 7; } while (byte & 0x80); return value; };
+// Protocol-buffer fields of one message, as [field number, value] pairs; length-delimited values stay bytes.
+function pbf(bytes) {
+  const out = [], state = { i: 0 };
+  while (state.i < bytes.length) {
+    const key = varint(bytes, state), field = Math.floor(key / 8), wire = key & 7;
+    if (wire === 0) out.push([field, varint(bytes, state)]);
+    else if (wire === 2) { const length = varint(bytes, state); out.push([field, bytes.subarray(state.i, state.i + length)]); state.i += length; }
+    else if (wire === 5) { out.push([field, bytes.readFloatLE(state.i)]); state.i += 4; }
+    else if (wire === 1) { out.push([field, bytes.readDoubleLE(state.i)]); state.i += 8; }
+    else fail(`Tile probe: unsupported protobuf wire type ${wire}`);
+  }
+  return out;
+}
+// The properties of every feature in one layer of a Mapbox Vector Tile (geometry is not decoded).
+function tileFeatures(tile, layerName) {
+  for (const [field, bytes] of pbf(tile)) {
+    if (field !== 3) continue;
+    const layer = pbf(bytes);
+    if (layer.find(([f]) => f === 1)?.[1].toString() !== layerName) continue;
+    const keys = layer.filter(([f]) => f === 3).map(([, b]) => b.toString());
+    const values = layer.filter(([f]) => f === 4).map(([, b]) => { const [kind, value] = pbf(b)[0] || []; return kind === 1 ? value.toString() : value; });
+    return layer.filter(([f]) => f === 2).map(([, b]) => {
+      const tags = pbf(b).find(([f]) => f === 2)?.[1];
+      const props = {};
+      if (tags) { const state = { i: 0 }, list = []; while (state.i < tags.length) list.push(varint(tags, state)); for (let i = 0; i + 1 < list.length; i += 2) props[keys[list[i]]] = values[list[i + 1]]; }
+      return props;
+    });
+  }
+  return [];
+}
+// Reads one tile from a PMTiles v3 archive: header, root directory, leaf directories, then the tile.
+async function pmtilesTile(url, z, x, y) {
+  const header = await getBytes(url, { headers: { Range: 'bytes=0-126' } });
+  const u64 = offset => Number(header.readBigUInt64LE(offset));
+  const [rootOffset, rootLength, leafOffset, dataOffset] = [u64(8), u64(16), u64(40), u64(56)];
+  const inflate = (bytes, compression) => compression === 2 ? zlib.gunzipSync(bytes) : compression === 1 ? bytes : fail(`Tile probe: unsupported PMTiles compression ${compression}`);
+  let tileId = (4 ** z - 1) / 3;
+  for (let s = 2 ** z / 2, px = x, py = y; s >= 1; s /= 2) {
+    const rx = (px & s) > 0 ? 1 : 0, ry = (py & s) > 0 ? 1 : 0;
+    tileId += s * s * ((3 * rx) ^ ry);
+    if (ry === 0) { if (rx === 1) { px = s - 1 - px; py = s - 1 - py; } [px, py] = [py, px]; }
+  }
+  let dirOffset = rootOffset, dirLength = rootLength;
+  for (let depth = 0; depth < 4; depth++) {
+    const dir = inflate(await getBytes(url, { headers: { Range: `bytes=${dirOffset}-${dirOffset + dirLength - 1}` } }), header[97]);
+    const state = { i: 0 }, count = varint(dir, state), entries = Array.from({ length: count }, () => ({}));
+    let last = 0;
+    for (const entry of entries) { last += varint(dir, state); entry.id = last; }
+    for (const entry of entries) entry.run = varint(dir, state);
+    for (const entry of entries) entry.length = varint(dir, state);
+    entries.forEach((entry, i) => { const offset = varint(dir, state); entry.offset = offset === 0 && i > 0 ? entries[i - 1].offset + entries[i - 1].length : offset - 1; });
+    let hit = null;
+    for (const entry of entries) { if (entry.id > tileId) break; hit = entry; }
+    if (!hit) return null;
+    if (hit.run === 0) { dirOffset = leafOffset + hit.offset; dirLength = hit.length; continue; }
+    if (tileId >= hit.id + hit.run) return null;
+    return inflate(await getBytes(url, { headers: { Range: `bytes=${dataOffset + hit.offset}-${dataOffset + hit.offset + hit.length - 1}` } }), header[98]);
+  }
+  fail('Tile probe: PMTiles directories nest deeper than expected');
+}
+async function probeRoadRules(release) {
+  const template = app.match(/^const ONE_WAY_RULE_JSON = '([^']+)';$/m)?.[1] || fail('ONE_WAY_RULE_JSON not found in app.js; update scripts/update.mjs');
+  const url = `${TILE_ROOT}/${release}/transportation.pmtiles`;
+  const parse = text => { try { return typeof text === 'string' ? JSON.parse(text) : text; } catch { return undefined; } };
+  let oneWay = 0, transitions = 0, viaFound = 0;
+  const problems = [];
+  for (const [lat, lon] of PROBE_TILES) {
+    const z = 14, n = 2 ** z, rad = lat * Math.PI / 180;
+    const x = Math.floor((lon + 180) / 360 * n), y = Math.floor((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2 * n);
+    const tile = await pmtilesTile(url, z, x, y);
+    if (!tile) { problems.push(`no transportation tile at ${lat}, ${lon}`); continue; }
+    const connectorIds = new Set(tileFeatures(tile, 'connector').map(props => props.id));
+    for (const props of tileFeatures(tile, 'segment')) {
+      if (props.access_restrictions !== undefined) {
+        const rules = parse(props.access_restrictions);
+        if (!Array.isArray(rules)) { problems.push(`access_restrictions is not a JSON list (${String(props.access_restrictions).slice(0, 80)})`); continue; }
+        for (const rule of rules) {
+          const when = rule?.when;
+          if (rule?.access_type !== 'denied' || rule.between !== undefined || !when || Object.keys(when).join() !== 'heading' || !['forward', 'backward'].includes(when.heading)) continue;
+          oneWay++;
+          if (!String(props.access_restrictions).includes(template.replace('HEADING', when.heading))) problems.push(`one-way rule is written ${JSON.stringify(JSON.stringify(rule))}, not as ONE_WAY_RULE_JSON`);
+        }
+      }
+      if (props.prohibited_transitions !== undefined) {
+        const rules = parse(props.prohibited_transitions);
+        if (!Array.isArray(rules)) { problems.push(`prohibited_transitions is not a JSON list (${String(props.prohibited_transitions).slice(0, 80)})`); continue; }
+        for (const rule of rules) {
+          transitions++;
+          const steps = rule?.sequence;
+          if (!Array.isArray(steps) || !steps.length || !steps.every(step => typeof step?.connector_id === 'string' && typeof step?.segment_id === 'string')) { problems.push(`a turn restriction has no connector/segment sequence (${JSON.stringify(rule).slice(0, 120)})`); continue; }
+          if (connectorIds.has(steps[0].connector_id)) viaFound++;
+        }
+      }
+    }
+  }
+  if (oneWay < PROBE_MIN_ONE_WAY) problems.push(`only ${oneWay} one-way rules in the probe tiles (expected ${PROBE_MIN_ONE_WAY}+); direction may have moved to another field`);
+  if (transitions < PROBE_MIN_TRANSITIONS) problems.push(`only ${transitions} turn restrictions in the probe tiles (expected ${PROBE_MIN_TRANSITIONS}+); they may have moved to another field`);
+  else if (viaFound / transitions < PROBE_MIN_VIA_FOUND) problems.push(`only ${viaFound} of ${transitions} turn restrictions name a connector their tile carries`);
+  const unique = [...new Set(problems)];
+  if (unique.length) fail(`Tile probe of ${release} failed, so one-way arrows or turn restrictions would break: ${unique.slice(0, 4).join('; ')}. Update app.js and scripts/update.mjs.`);
+  return { oneWay, transitions, viaFound };
+}
+const probe = await probeRoadRules(latest);
+console.log(`Tile probe of ${latest}: ${probe.oneWay} one-way rules match ONE_WAY_RULE_JSON; ${probe.transitions} turn restrictions, ${probe.viaFound} at a connector in the same tile.`);
+
 const schema = {
   release: latest,
   schemaVersion,
@@ -247,6 +385,9 @@ const schema = {
   divisionSubtype: values(division, 'DivisionSubtype'),
   divisionAreaClass: values(divisionArea, 'AreaClass'),
   placeOperatingStatus: values(place, 'OperatingStatus'),
+  accessType: values(segment, 'AccessType'),
+  heading: values(segment, 'Heading'),
+  segmentRules,
   placeGroups,
   taxonomyRelease,
   taxonomyCount: taxonomy.length,
@@ -260,6 +401,11 @@ for (const [key, list] of Object.entries(schema)) {
   const removed = was.filter(v => !now.has(v)), added = ids(list).filter(v => !was.includes(v));
   if (removed.length > Math.max(5, was.length * 0.25)) fail(`Safety stop: ${key} would lose ${removed.length} of ${was.length} values. Review by hand.`);
   if (added.length || removed.length) changes.push(`${key}: ${[...added.map(v => `+${v}`), ...removed.map(v => `-${v}`)].join(' ')}`);
+}
+for (const [key, fields] of Object.entries(segmentRules)) {
+  const was = previous.segmentRules?.[key] || [];
+  const added = fields.filter(f => !was.includes(f)), removed = was.filter(f => !fields.includes(f));
+  if (previous.segmentRules && (added.length || removed.length)) changes.push(`segmentRules ${key}: ${[...added.map(f => `+${f}`), ...removed.map(f => `-${f}`)].join(' ')}`);
 }
 for (const [theme, layers] of Object.entries(tiles)) {
   const was = previous.tileLayers?.[theme] || {};

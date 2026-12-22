@@ -16,7 +16,10 @@ name: Overture refresh
 # A failure anywhere fails the run and pushes nothing. Visitors keep the release in VETTED_RELEASE, because the app
 # never follows Overture's newest release on its own. When Overture adds a value that a hand-written table in app.js
 # does not place yet (the transit view's rail classes, stop classes and rail flags included), tests/vocabulary.test.cjs
-# fails and names the table. A taxonomy.csv the app would misread stops scripts/update.mjs before anything is written. Fix it locally, run
+# fails and names the table. Before adopting a release, scripts/update.mjs also reads a few real road tiles and stops if
+# one-way rules are no longer written as ONE_WAY_RULE_JSON in app.js (the arrows search for that text) or turn
+# restrictions no longer parse or name connectors; the road-rule field names are checked by the vocabulary tests.
+# A taxonomy.csv the app would misread stops scripts/update.mjs before anything is written. Fix it locally, run
 # `node scripts/update.mjs && node --test tests/*.test.cjs`, then commit.
 # Roll back a bad refresh with: git revert <commit>
 on:
@@ -162,7 +165,7 @@ jobs:
           git add -A
           release=$(sed -nE "s/^const VETTED_RELEASE = '([^']+)';$/\1/p" app.js)
           { echo "Refresh Overture data and vendored libraries (map release $release)"; echo; cut -c1-300 "$RUNNER_TEMP/refresh/changes.txt" | head -40; echo;
-            echo "Gated by: file and line scope, unit/security/vocabulary tests, browser smoke test with the new tiles (transit view included), refresh completeness."; } > "$RUNNER_TEMP/msg.txt"
+            echo "Gated by: road-rule tile probe, file and line scope, unit/security/vocabulary tests, browser smoke test with the new tiles (transit view included), refresh completeness."; } > "$RUNNER_TEMP/msg.txt"
           git commit -F "$RUNNER_TEMP/msg.txt"
           # A plain push is rejected if master moved since the tested commit; that fails the run rather than
           # shipping a combination nobody tested. Re-run the workflow to refresh on top of the new master.

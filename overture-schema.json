@@ -615,6 +615,48 @@
     "permanently_closed",
     "temporarily_closed"
   ],
+  "accessType": [
+    "allowed",
+    "denied",
+    "designated"
+  ],
+  "heading": [
+    "forward",
+    "backward"
+  ],
+  "segmentRules": {
+    "accessRule": [
+      "access_type",
+      "between",
+      "when"
+    ],
+    "accessWhen": [
+      "during",
+      "heading",
+      "mode",
+      "recognized",
+      "using",
+      "vehicle"
+    ],
+    "transitionRule": [
+      "between",
+      "final_heading",
+      "sequence",
+      "when"
+    ],
+    "transitionWhen": [
+      "during",
+      "heading",
+      "mode",
+      "recognized",
+      "using",
+      "vehicle"
+    ],
+    "transitionStep": [
+      "connector_id",
+      "segment_id"
+    ]
+  },
   "placeGroups": [
     {
       "id": "arts_and_entertainment",
