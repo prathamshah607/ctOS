@@ -169,44 +169,91 @@ function heldProxy() {
 const tick = (ms = 40) => new Promise(resolve => setTimeout(resolve, ms));
 const MB = 1024 * 1024;
 
-test('a big tile waits until no smaller download is running, then is sent', async () => {
+const range = (start, length) => `bytes=${start}-${start + length - 1}`;
+// Fills every download slot with small ranges far apart (so they are not merged), held until answered.
+async function fillSlots(app, tiles, held) {
+  const cap = app.evaluate('TILE_MAX_IN_FLIGHT');
+  const fillers = [];
+  for (let i = 0; i < cap; i++) fillers.push({ at: (i + 1) * 100 * MB, promise: tiles.getBytes((i + 1) * 100 * MB, 1000, new AbortController().signal) });
+  await tick();
+  assert.equal(held.sent.length, cap);
+  return fillers;
+}
+
+test('never more downloads at once than TILE_MAX_IN_FLIGHT; the rest wait', async () => {
   const held = heldProxy();
   const app = site({ proxy: held.proxy });
   const tiles = source(app);
-  const small = tiles.getBytes(1000, 1000, new AbortController().signal);
-  const big = tiles.getBytes(50 * MB, 3 * MB, new AbortController().signal);
+  const cap = app.evaluate('TILE_MAX_IN_FLIGHT');
+  await fillSlots(app, tiles, held);
+  tiles.getBytes(5000, 1000, new AbortController().signal);
   await tick();
-  assert.deepEqual(held.sent, ['bytes=1000-1999']);
-  held.answer('bytes=1000-1999');
-  await small;
+  assert.equal(held.sent.length, cap);
+  held.answer(held.sent[0]);
   await tick();
-  assert.deepEqual(held.sent, ['bytes=1000-1999', `bytes=${50 * MB}-${53 * MB - 1}`]);
-  held.answer(`bytes=${50 * MB}-${53 * MB - 1}`);
-  assert.equal((await big).data.byteLength, 3 * MB);
+  assert.equal(held.sent.length, cap + 1);
+  assert.equal(held.sent.at(-1), range(5000, 1000));
 });
 
-test('a big tile the map gives up on while it waits is never downloaded', async () => {
+test('when a slot frees, the smallest waiting range goes first', async () => {
   const held = heldProxy();
   const app = site({ proxy: held.proxy });
   const tiles = source(app);
-  const small = tiles.getBytes(1000, 1000, new AbortController().signal);
+  await fillSlots(app, tiles, held);
+  tiles.getBytes(10 * MB, 1782579, new AbortController().signal);
+  tiles.getBytes(30 * MB, 20000, new AbortController().signal);
+  await tick();
+  held.answer(held.sent[0]);
+  await tick();
+  assert.equal(held.sent.at(-1), range(30 * MB, 20000));
+  held.answer(held.sent[1]);
+  await tick();
+  assert.equal(held.sent.at(-1), range(10 * MB, 1782579));
+});
+
+test('a waiting range the map gives up on is never downloaded', async () => {
+  const held = heldProxy();
+  const app = site({ proxy: held.proxy });
+  const tiles = source(app);
+  const cap = app.evaluate('TILE_MAX_IN_FLIGHT');
+  await fillSlots(app, tiles, held);
   const controller = new AbortController();
-  const big = tiles.getBytes(50 * MB, 3 * MB, controller.signal);
+  const big = tiles.getBytes(10 * MB, 3 * MB, controller.signal);
   await tick();
   controller.abort();
   await assert.rejects(big, { name: 'AbortError' });
-  held.answer('bytes=1000-1999');
-  await small;
+  for (const sent of held.sent.slice()) held.answer(sent);
   await tick();
-  assert.deepEqual(held.sent, ['bytes=1000-1999']);
+  assert.equal(held.sent.length, cap);
+  assert.ok(!held.sent.includes(range(10 * MB, 3 * MB)));
 });
 
-test('a big tile with nothing else to wait for goes out at once', async () => {
+test('a big range that has waited long enough goes before a newer small one', async () => {
   const held = heldProxy();
   const app = site({ proxy: held.proxy });
-  const big = source(app).getBytes(50 * MB, 3 * MB, new AbortController().signal);
+  const tiles = source(app);
+  await fillSlots(app, tiles, held);
+  tiles.getBytes(10 * MB, 1 * MB, new AbortController().signal);
+  await tick(1300); // 1.3 s of waiting counts as 1.3 MB smaller
+  tiles.getBytes(30 * MB, 20000, new AbortController().signal);
   await tick();
-  assert.deepEqual(held.sent, [`bytes=${50 * MB}-${53 * MB - 1}`]);
-  held.answer(`bytes=${50 * MB}-${53 * MB - 1}`);
-  await big;
+  held.answer(held.sent[0]);
+  await tick();
+  assert.equal(held.sent.at(-1), range(10 * MB, 1 * MB));
+});
+
+test('a range only prefetch wants goes after a map range of the same size', async () => {
+  const held = heldProxy();
+  const app = site({ proxy: held.proxy });
+  const tiles = source(app);
+  await fillSlots(app, tiles, held);
+  const prefetch = new AbortController().signal;
+  app.context.prefetchSignal = prefetch;
+  app.evaluate('prefetchController = { signal: prefetchSignal }');
+  tiles.getBytes(10 * MB, 50000, prefetch);
+  tiles.getBytes(30 * MB, 50000, new AbortController().signal);
+  await tick();
+  held.answer(held.sent[0]);
+  await tick();
+  assert.equal(held.sent.at(-1), range(30 * MB, 50000));
 });
