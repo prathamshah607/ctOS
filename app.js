@@ -4773,11 +4773,20 @@ const TILE_MERGE_MAX = 4 * 1024 * 1024;
 // about 1.7 s it beats newly asked-for small ones. Low-zoom base tiles can be huge (17.6 MB at zoom 4 over the Great
 // Lakes). Because requests wait here, the ones for views zoomed past are usually still queued when the map cancels
 // them, and are dropped with no download and no proxy request. Once sent, a request runs to the end.
+// A request over TILE_HOLD_FREE_BYTES also waits a short hold before it may go, even with slots free: each MB over
+// waits 1 s, up to TILE_HOLD_MAX_MS. Otherwise, starting a flight or a zoom out, the map's first ask for the huge
+// zoom 4-6 tiles it is only passing (65 MB of zoom 5 base tiles leaving Toronto, measured) goes out at once.
 const TILE_MAX_IN_FLIGHT = 8;
 const TILE_AGING_BYTES_PER_MS = 1024 * 1024 / 1000; // 1 MB per second waited
 const TILE_PREFETCH_PENALTY = 4 * 1024 * 1024;
+const TILE_HOLD_FREE_BYTES = 1024 * 1024;
+const TILE_HOLD_MAX_MS = 2000;
 const tileJobs = [];
 let tileRequestsInFlight = 0;
+let tileHoldTimer = null;
+function tileJobReadyAt({ group, queuedAt }) {
+  return queuedAt + Math.min(Math.max(0, (group.end - group.start - TILE_HOLD_FREE_BYTES) / TILE_AGING_BYTES_PER_MS), TILE_HOLD_MAX_MS);
+}
 function tileJobScore({ group, queuedAt }, now) {
   const prefetchOnly = group.items.every(item => item.meta.priority !== 'high');
   return (group.end - group.start) - (now - queuedAt) * TILE_AGING_BYTES_PER_MS + (prefetchOnly ? TILE_PREFETCH_PENALTY : 0);
@@ -4801,10 +4810,17 @@ function enqueueTileJob(source, group) {
   pumpTileJobs();
 }
 function pumpTileJobs() {
+  clearTimeout(tileHoldTimer);
+  tileHoldTimer = null;
   while (tileRequestsInFlight < TILE_MAX_IN_FLIGHT && tileJobs.length) {
     const now = Date.now();
-    let best = 0;
-    for (let i = 1; i < tileJobs.length; i++) if (tileJobScore(tileJobs[i], now) < tileJobScore(tileJobs[best], now)) best = i;
+    let best = -1, nextReady = Infinity;
+    for (let i = 0; i < tileJobs.length; i++) {
+      const readyAt = tileJobReadyAt(tileJobs[i]);
+      if (readyAt > now) { nextReady = Math.min(nextReady, readyAt); continue; }
+      if (best < 0 || tileJobScore(tileJobs[i], now) < tileJobScore(tileJobs[best], now)) best = i;
+    }
+    if (best < 0) { tileHoldTimer = setTimeout(pumpTileJobs, nextReady - now); return; }
     const [job] = tileJobs.splice(best, 1);
     for (const detach of job.detach) detach();
     const { group } = job;

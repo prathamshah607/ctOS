@@ -207,7 +207,7 @@ test('when a slot frees, the smallest waiting range goes first', async () => {
   await tick();
   assert.equal(held.sent.at(-1), range(30 * MB, 20000));
   held.answer(held.sent[1]);
-  await tick();
+  await tick(800); // its hold: 0.7 s for 0.7 MB over TILE_HOLD_FREE_BYTES
   assert.equal(held.sent.at(-1), range(10 * MB, 1782579));
 });
 
@@ -256,4 +256,23 @@ test('a range only prefetch wants goes after a map range of the same size', asyn
   held.answer(held.sent[0]);
   await tick();
   assert.equal(held.sent.at(-1), range(30 * MB, 50000));
+});
+
+test('a big range waits its hold even with slots free, and is dropped if the map moves on during it', async () => {
+  const held = heldProxy();
+  const app = site({ proxy: held.proxy });
+  const tiles = source(app);
+  const passed = new AbortController();
+  const skipped = tiles.getBytes(10 * MB, 8 * MB, passed.signal); // a zoom 5 tile the map flies past
+  const stopped = tiles.getBytes(30 * MB, 1782579, new AbortController().signal); // a 1.7 MB tile it stays on
+  await tick(300);
+  assert.deepEqual(held.sent, []);
+  passed.abort();
+  await assert.rejects(skipped, { name: 'AbortError' });
+  await tick(600);
+  assert.deepEqual(held.sent, [range(30 * MB, 1782579)]);
+  held.answer(held.sent[0]);
+  await stopped;
+  await tick(2000);
+  assert.deepEqual(held.sent, [range(30 * MB, 1782579)]);
 });
