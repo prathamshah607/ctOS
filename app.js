@@ -434,7 +434,7 @@ const state = {
   placeStatus: '',
   placeConfidence: 0,
   buildingColor: 'function',
-  threeD: false,
+  threeD: true, // the app opens in 3D over Manhattan (see main)
   // The switch beside each sidebar card. Off hides every map layer of that card and leaves its filters as they were.
   cards: { buildings: true, landuse: true, regions: true, transportation: true, facilities: true, places: true, context: true, transit: true },
   // The transit view: on while its panel is open. `line` and `busRoute` are what is picked in it.
@@ -5096,9 +5096,11 @@ async function main() {
   map = new maplibregl.Map({
     container: 'map',
     style: themedStyle(release),
-    center: [10, 20],
-    zoom: 1.4,
-    pitch: 0,
+    // Opens in 3D over Lower Manhattan, looking north at the World Trade Center and the Financial District towers.
+    center: [-74.0118, 40.7112],
+    zoom: 15.1,
+    pitch: 52,
+    bearing: 20,
     projection: { type: 'globe' },
     canvasContextAttributes: { antialias: true },
     attributionControl: false,
