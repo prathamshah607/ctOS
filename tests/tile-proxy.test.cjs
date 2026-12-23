@@ -19,16 +19,18 @@ function response(status, headers = {}, body = new ArrayBuffer(4)) {
 function site({ proxy, local = {} }) {
   const calls = [];
   const localStorage = storage(local);
-  const fetch = async url => {
+  const priorities = [];
+  const fetch = async (url, options = {}) => {
     calls.push(url);
+    priorities.push(options.priority);
     return url.startsWith(S3) ? response(206, { 'content-length': '4' }) : proxy(url);
   };
   class FetchSource {
     constructor(url) { this.url = url; }
     async getBytes() { calls.push(`FetchSource ${this.url}`); return { data: new ArrayBuffer(4) }; }
   }
-  const app = loadApp({ localStorage, fetch, Headers, location: { hostname: 'ctos2k.pages.dev', origin: ORIGIN }, pmtiles: { FetchSource } });
-  return { ...app, calls, localStorage };
+  const app = loadApp({ localStorage, fetch, Headers, Request, AbortController, location: { hostname: 'ctos2k.pages.dev', origin: ORIGIN }, pmtiles: { FetchSource } });
+  return { ...app, calls, priorities, localStorage };
 }
 const source = app => app.evaluate(`new CachingSource('${ORIGIN}/tiles/2026-12-16.0/base.pmtiles')`);
 
@@ -136,4 +138,18 @@ test('a download already sent finishes even when every caller has left, and the 
   release();
   assert.deepEqual(bytesOf(await next), expected(1000, 100));
   assert.deepEqual(ranges, ['1000-1099']);
+});
+
+test('prefetch downloads ask for low priority; map tiles, and prefetch ranges the map also wants, ask for high', async () => {
+  const app = site({ proxy: () => response(206, { 'x-tile-proxy': '1', 'content-length': '4' }) });
+  const tiles = source(app);
+  const prefetch = new AbortController().signal;
+  app.context.prefetchSignal = prefetch;
+  app.evaluate('prefetchController = { signal: prefetchSignal }');
+  await tiles.getBytes(100, 4, prefetch);
+  await tiles.getBytes(10000000, 4, new AbortController().signal);
+  const shared = tiles.getBytes(20000000, 4, prefetch);
+  const map = tiles.getBytes(20000000, 4, new AbortController().signal);
+  await Promise.all([shared, map]);
+  assert.deepEqual(app.priorities, ['low', 'high', 'high']);
 });

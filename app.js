@@ -4801,9 +4801,12 @@ class CachingSource {
   getKey() { return this.url; }
   cacheRequest(offset, length) { return new Request(`https://tile-cache.invalid/${encodeURIComponent(this.url)}/${offset}-${length}`); }
   async getBytes(offset, length, signal, etag) {
+    // Prefetch downloads ask the browser for low priority, so tiles in view (high) are served first. Directory reads
+    // come through pmtiles' own signal and keep the browser's default.
+    const priority = signal && signal === prefetchController?.signal ? 'low' : 'high';
     const cache = await this.cachePromise;
     const request = this.cacheRequest(offset, length);
-    if (!cache) return this.sharedFetch(null, request, offset, length, signal, etag);
+    if (!cache) return this.sharedFetch(null, request, offset, length, signal, etag, priority);
     try {
       const hit = await cache.match(request);
       if (hit) {
@@ -4812,26 +4815,27 @@ class CachingSource {
       }
     } catch (error) { console.warn('Tile cache read failed:', error); }
     signal?.throwIfAborted();
-    return this.sharedFetch(cache, request, offset, length, signal, etag);
+    return this.sharedFetch(cache, request, offset, length, signal, etag, priority);
   }
   // Concurrent callers (map tiles and prefetch) share one download. When every caller has aborted, a download still
   // waiting for its merge pass is dropped, but one already sent runs to the end and is cached: that request has already
   // counted against the proxy's daily quota, and the tile is usually next to where the map is going.
-  sharedFetch(cache, request, offset, length, signal, etag) {
+  // A download prefetch queued at low priority is raised to high if the map asks for it before it is sent.
+  sharedFetch(cache, request, offset, length, signal, etag, priority = 'high') {
     if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
     const key = request.url;
     let entry = this.inflight.get(key);
     if (!entry) {
       const controller = new AbortController();
-      entry = { controller, refs: 0, sent: false };
+      entry = { controller, refs: 0, sent: false, priority };
       const sentEntry = entry;
-      entry.promise = this.mergedFetch(offset, length, controller.signal, etag, () => { sentEntry.sent = true; }).then(result => {
+      entry.promise = this.mergedFetch(offset, length, controller.signal, etag, () => { sentEntry.sent = true; }, entry).then(result => {
         this.store(cache, request, result);
         return result;
       }).finally(() => { if (this.inflight.get(key) === entry) this.inflight.delete(key); });
       entry.promise.catch(() => {});
       this.inflight.set(key, entry);
-    }
+    } else if (priority === 'high') entry.priority = 'high';
     entry.refs++;
     return new Promise((resolve, reject) => {
       const onAbort = () => {
@@ -4847,9 +4851,10 @@ class CachingSource {
   }
   // Queues a range for the next merge pass (see TILE_MERGE_GAP). Each range is still cached under its own key.
   // A range aborted before the pass is dropped; once sent (onSent), its signal is ignored and the download finishes.
-  mergedFetch(offset, length, signal, etag, onSent) {
+  // `meta.priority` is read when the pass runs; a merged request is high priority if any range in it is.
+  mergedFetch(offset, length, signal, etag, onSent, meta = { priority: 'high' }) {
     return new Promise((resolve, reject) => {
-      this.queue.push({ offset, length, signal, etag, onSent, resolve, reject });
+      this.queue.push({ offset, length, signal, etag, onSent, meta, resolve, reject });
       this.flushTimer ??= setTimeout(() => this.flushQueue(), TILE_MERGE_WINDOW_MS);
     });
   }
@@ -4870,7 +4875,8 @@ class CachingSource {
     }
     for (const { start, end, etag, items } of groups) {
       for (const item of items) item.onSent?.();
-      this.fetchWithRetry(start, end - start, undefined, etag).then(
+      const priority = items.some(item => item.meta.priority === 'high') ? 'high' : 'low';
+      this.fetchWithRetry(start, end - start, undefined, etag, priority).then(
         result => { for (const item of items) item.resolve({ ...result, data: result.data.slice(item.offset - start, item.offset - start + item.length) }); },
         error => { for (const item of items) item.reject(error); },
       );
@@ -4878,10 +4884,11 @@ class CachingSource {
   }
   // Retries transient failures (dropped connections, S3 5xx/429) with backoff; aborts and other errors pass straight through.
   // A request the proxy cannot serve because the daily quota is used up is sent again straight to S3 at once.
-  async fetchWithRetry(offset, length, signal, etag) {
+  // `priority` reaches only the proxy path: pmtiles' FetchSource, used for direct S3, takes no fetch options.
+  async fetchWithRetry(offset, length, signal, etag, priority) {
     for (let attempt = 0; ; attempt++) {
       try {
-        return usingTileProxy() ? await this.proxyGetBytes(offset, length, signal, etag) : await this.network.getBytes(offset, length, signal, etag);
+        return usingTileProxy() ? await this.proxyGetBytes(offset, length, signal, etag, priority) : await this.network.getBytes(offset, length, signal, etag);
       } catch (error) {
         if (error instanceof TileProxyExhausted) { attempt--; continue; }
         if (signal?.aborted || attempt >= TILE_FETCH_RETRIES || !isRetryableTileError(error)) throw error;
@@ -4896,17 +4903,17 @@ class CachingSource {
     }
   }
   // pmtiles' FetchSource.getBytes, plus the proxy marker check; FetchSource does not expose response headers.
-  async proxyGetBytes(offset, length, signal, etag) {
+  async proxyGetBytes(offset, length, signal, etag, priority) {
     const headers = new Headers({ range: `bytes=${offset}-${offset + length - 1}` });
     const ua = globalThis.navigator?.userAgent || '';
     const cache = this.mustReload ? 'reload' : (/Windows/.test(ua) && /Chrome|Chromium|Edg|OPR|Brave/.test(ua) ? 'no-store' : undefined);
-    let response = await fetch(this.url, { signal, cache, headers });
+    let response = await fetch(this.url, { signal, cache, headers, priority });
     if (tileProxyExhausted(response)) { await response.body?.cancel(); throw new TileProxyExhausted(); }
     if (offset === 0 && response.status === 416) {
       const range = response.headers.get('content-range');
       if (!range?.startsWith('bytes */')) throw new Error('Missing content-length on 416 response');
       headers.set('range', `bytes=0-${Number(range.slice(8)) - 1}`);
-      response = await fetch(this.url, { signal, cache: 'reload', headers });
+      response = await fetch(this.url, { signal, cache: 'reload', headers, priority });
       if (tileProxyExhausted(response)) { await response.body?.cancel(); throw new TileProxyExhausted(); }
     }
     let responseEtag = response.headers.get('etag');
