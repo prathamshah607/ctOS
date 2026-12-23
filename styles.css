@@ -621,3 +621,10 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
   .transit-float button{flex:1;min-height:40px;border:1px solid #e7ef1d;background:#080808ef;color:#eee;font-size:10px;font-weight:700;cursor:pointer}
   .transit-float button[data-transit-show]{background:#e7ef1d;color:#080808}
 }
+.first-visit-note{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);width:min(470px,calc(100% - 40px));display:flex;align-items:flex-start;gap:14px;padding:14px 14px 14px 18px;background:#080808ef;border:1px solid #aaa;border-left:3px solid #e7ef1d;color:#eee;font-family:Manrope,sans-serif;font-size:11px;line-height:1.6;z-index:3;animation:first-visit-in .25s ease}
+.first-visit-note[hidden]{display:none}
+.first-visit-text{flex:1;display:flex;flex-direction:column;gap:6px}.first-visit-note p{margin:0}.first-visit-note strong{font-weight:600;color:#fff}
+.first-visit-close{background:none;border:0;color:#bbb;font-size:17px;line-height:1;padding:0 2px;flex:none}
+.first-visit-close:hover{color:#fff}
+@keyframes first-visit-in{from{opacity:0;transform:translate(-50%,8px)}}
+@media(prefers-reduced-motion:reduce){.first-visit-note{animation:none}}
