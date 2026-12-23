@@ -23,7 +23,7 @@ function site({ proxy, local = {} }) {
   const fetch = async (url, options = {}) => {
     calls.push(url);
     priorities.push(options.priority);
-    return url.startsWith(S3) ? response(206, { 'content-length': '4' }) : proxy(url);
+    return url.startsWith(S3) ? response(206, { 'content-length': '4' }) : proxy(url, options);
   };
   class FetchSource {
     constructor(url) { this.url = url; }
@@ -152,4 +152,61 @@ test('prefetch downloads ask for low priority; map tiles, and prefetch ranges th
   const map = tiles.getBytes(20000000, 4, new AbortController().signal);
   await Promise.all([shared, map]);
   assert.deepEqual(app.priorities, ['low', 'high', 'high']);
+});
+
+// A proxy whose answers are held until the test lets them go. Each request is logged by its range.
+function heldProxy() {
+  const sent = [];
+  const waiting = new Map();
+  const proxy = (url, options) => {
+    const range = options.headers.get('range');
+    const [a, b] = range.slice(6).split('-').map(Number);
+    sent.push(range);
+    return new Promise(resolve => waiting.set(range, () => resolve(response(206, { 'x-tile-proxy': '1', 'content-length': String(b - a + 1) }, new ArrayBuffer(b - a + 1)))));
+  };
+  return { proxy, sent, answer: range => waiting.get(range)() };
+}
+const tick = (ms = 40) => new Promise(resolve => setTimeout(resolve, ms));
+const MB = 1024 * 1024;
+
+test('a big tile waits until no smaller download is running, then is sent', async () => {
+  const held = heldProxy();
+  const app = site({ proxy: held.proxy });
+  const tiles = source(app);
+  const small = tiles.getBytes(1000, 1000, new AbortController().signal);
+  const big = tiles.getBytes(50 * MB, 3 * MB, new AbortController().signal);
+  await tick();
+  assert.deepEqual(held.sent, ['bytes=1000-1999']);
+  held.answer('bytes=1000-1999');
+  await small;
+  await tick();
+  assert.deepEqual(held.sent, ['bytes=1000-1999', `bytes=${50 * MB}-${53 * MB - 1}`]);
+  held.answer(`bytes=${50 * MB}-${53 * MB - 1}`);
+  assert.equal((await big).data.byteLength, 3 * MB);
+});
+
+test('a big tile the map gives up on while it waits is never downloaded', async () => {
+  const held = heldProxy();
+  const app = site({ proxy: held.proxy });
+  const tiles = source(app);
+  const small = tiles.getBytes(1000, 1000, new AbortController().signal);
+  const controller = new AbortController();
+  const big = tiles.getBytes(50 * MB, 3 * MB, controller.signal);
+  await tick();
+  controller.abort();
+  await assert.rejects(big, { name: 'AbortError' });
+  held.answer('bytes=1000-1999');
+  await small;
+  await tick();
+  assert.deepEqual(held.sent, ['bytes=1000-1999']);
+});
+
+test('a big tile with nothing else to wait for goes out at once', async () => {
+  const held = heldProxy();
+  const app = site({ proxy: held.proxy });
+  const big = source(app).getBytes(50 * MB, 3 * MB, new AbortController().signal);
+  await tick();
+  assert.deepEqual(held.sent, [`bytes=${50 * MB}-${53 * MB - 1}`]);
+  held.answer(`bytes=${50 * MB}-${53 * MB - 1}`);
+  await big;
 });

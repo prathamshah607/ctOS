@@ -4766,6 +4766,18 @@ const TILE_RETRY_BASE_MS = 500;
 const TILE_MERGE_WINDOW_MS = 15;
 const TILE_MERGE_GAP = 32 * 1024;
 const TILE_MERGE_MAX = 4 * 1024 * 1024;
+// Ranges bigger than this (a few low-zoom base tiles: 17.6 MB at zoom 4 over the Great Lakes, 7.5 MB at zoom 5) wait at
+// the back: they are sent only when no smaller download, in any archive, is running or queued. Zooming past them,
+// the map cancels them while they wait, so they cost no download and no proxy request, and the tiles that are wanted
+// go first. Once sent, a big range runs to the end like any other.
+const TILE_DEFER_BYTES = 1024 * 1024;
+const cachingSources = new Set();
+let smallTileDownloads = 0; // small requests in flight, all archives
+function releaseDeferredTiles() {
+  if (smallTileDownloads > 0) return;
+  for (const source of cachingSources) if (source.queue.length) return;
+  for (const source of cachingSources) source.sendDeferred();
+}
 
 // The proxy marks every response it sends with x-tile-proxy. A /tiles/ response without it came from Cloudflare
 // itself: the account's daily Functions quota (100,000 requests on Workers Free) is used up, and Cloudflare is serving
@@ -4797,6 +4809,8 @@ class CachingSource {
     this.queue = [];
     this.flushTimer = null;
     this.cachePromise = globalThis.caches ? globalThis.caches.open(TILE_CACHE_NAME).catch(() => null) : Promise.resolve(null);
+    this.deferred = [];
+    cachingSources.add(this);
   }
   getKey() { return this.url; }
   cacheRequest(offset, length) { return new Request(`https://tile-cache.invalid/${encodeURIComponent(this.url)}/${offset}-${length}`); }
@@ -4864,6 +4878,7 @@ class CachingSource {
     let group = null;
     for (const item of this.queue.splice(0).sort((a, b) => a.offset - b.offset)) {
       if (item.signal?.aborted) { item.reject(item.signal.reason ?? new DOMException('Aborted', 'AbortError')); continue; }
+      if (item.length > TILE_DEFER_BYTES && item.offset > 0) { this.defer(item); continue; }
       const end = item.offset + item.length;
       // The header read at offset 0 stays alone: its 416 recovery in proxyGetBytes and FetchSource expects that range.
       if (group && group.start > 0 && item.etag === group.etag && item.offset - group.end <= TILE_MERGE_GAP && end - group.start <= TILE_MERGE_MAX) {
@@ -4873,13 +4888,36 @@ class CachingSource {
         groups.push(group = { start: item.offset, end, etag: item.etag, items: [item] });
       }
     }
-    for (const { start, end, etag, items } of groups) {
-      for (const item of items) item.onSent?.();
-      const priority = items.some(item => item.meta.priority === 'high') ? 'high' : 'low';
-      this.fetchWithRetry(start, end - start, undefined, etag, priority).then(
-        result => { for (const item of items) item.resolve({ ...result, data: result.data.slice(item.offset - start, item.offset - start + item.length) }); },
-        error => { for (const item of items) item.reject(error); },
-      );
+    for (const group of groups) {
+      smallTileDownloads++;
+      this.sendGroup(group).finally(() => { smallTileDownloads--; releaseDeferredTiles(); });
+    }
+    releaseDeferredTiles();
+  }
+  sendGroup({ start, end, etag, items }) {
+    for (const item of items) item.onSent?.();
+    const priority = items.some(item => item.meta.priority === 'high') ? 'high' : 'low';
+    return this.fetchWithRetry(start, end - start, undefined, etag, priority).then(
+      result => { for (const item of items) item.resolve({ ...result, data: result.data.slice(item.offset - start, item.offset - start + item.length) }); },
+      error => { for (const item of items) item.reject(error); },
+    );
+  }
+  // Holds a big range (TILE_DEFER_BYTES) until releaseDeferredTiles finds nothing smaller to do; dropped if aborted first.
+  defer(item) {
+    const onAbort = () => {
+      const index = this.deferred.indexOf(item);
+      if (index < 0) return;
+      this.deferred.splice(index, 1);
+      item.reject(item.signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    item.dropAbort = () => item.signal?.removeEventListener('abort', onAbort);
+    item.signal?.addEventListener('abort', onAbort, { once: true });
+    this.deferred.push(item);
+  }
+  sendDeferred() {
+    for (const item of this.deferred.splice(0)) {
+      item.dropAbort();
+      this.sendGroup({ start: item.offset, end: item.offset + item.length, etag: item.etag, items: [item] });
     }
   }
   // Retries transient failures (dropped connections, S3 5xx/429) with backoff; aborts and other errors pass straight through.
