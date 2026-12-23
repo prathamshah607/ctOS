@@ -4951,6 +4951,9 @@ async function trimTileCache(force = false) {
 // ---- Prefetch --------------------------------------------------------------
 // After the map settles, quietly warm the cache for tiles just outside the view so panning finds them stored.
 const PREFETCH_MAX_TILES_PER_THEME = 36;
+// Below this zoom there is no prefetch. Low-zoom tiles cover whole regions and can be huge (Overture's zoom 4 base tile
+// over the Great Lakes is 17.6 MB, zoom 5 is 7.5 MB), so a ring of them is tens of MB that slows the first zoom in.
+const PREFETCH_MIN_ZOOM = 7;
 const archives = new Map(); // theme -> PMTiles
 let prefetchController = null;
 let prefetchTimer = null;
@@ -4995,6 +4998,7 @@ function visibleThemes(style = map.getStyle(), zoom = map.getZoom()) {
 async function runPrefetch() {
   if (!map || !archives.size || navigator.connection?.saveData) return;
   prefetchController?.abort();
+  if (map.getZoom() < PREFETCH_MIN_ZOOM) return;
   const controller = prefetchController = new AbortController();
   const center = map.getCenter();
   const zoom = map.getZoom();
