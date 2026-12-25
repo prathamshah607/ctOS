@@ -413,8 +413,10 @@ function classSelected(kind, value) {
 }
 
 // Infrastructure covers everything from runways to manholes, and all of it at once buries a city in dots. The card
-// starts on the transport-related types; the rest stay one tick away. Every other group starts with all of its types.
-const DEFAULT_FACILITIES = ['aerialway', 'airport', 'bridge', 'pedestrian', 'pier', 'quay', 'transit', 'transportation'];
+// starts on the transport types that mark places rather than street furniture. The dense ones are left off: Lower
+// Manhattan alone holds 3,438 kerbs and 2,929 crossings (pedestrian), and bollards and bike parking by the thousand
+// (transportation). They stay one tick away. Every other group starts with all of its types.
+const DEFAULT_FACILITIES = ['aerialway', 'airport', 'bridge', 'pier', 'quay', 'transit'];
 function defaultSelection(key, group) {
   const values = group.items.map(item => item[0]);
   return new Set(key === 'facilities' ? values.filter(value => DEFAULT_FACILITIES.includes(value)) : values);

@@ -69,7 +69,7 @@ test('the region outline layer is drawn only while a region is picked', () => {
 test('infrastructure starts on its transport types, and a schema refresh keeps that default', () => {
   const { evaluate, plain } = loadApp();
   const ticked = () => [...evaluate('state.selected.facilities')].sort();
-  assert.deepEqual(ticked(), ['aerialway', 'airport', 'bridge', 'pedestrian', 'pier', 'quay', 'transit', 'transportation']);
+  assert.deepEqual(ticked(), ['aerialway', 'airport', 'bridge', 'pier', 'quay', 'transit']);
   for (const value of ticked()) {
     assert.ok(plain('groups.facilities.items').some(item => item[0] === value), `${value} is not an infrastructure type`);
   }
