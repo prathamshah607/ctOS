@@ -94,8 +94,9 @@ test('fields the app reads in JavaScript exist in the tiles', () => {
   // Reads outside the map style: inspectors, legends, roof meshes, place search and region measurement.
   const reads = {
     'transportation/segment': ['class', 'subtype', 'subclass', 'speed_limits', 'road_surface', 'road_flags', 'connectors', 'routes', 'names', 'rail_flags', 'level_rules', 'subclass_rules', 'width_rules', 'access_restrictions', 'destinations', 'prohibited_transitions'],
-    'buildings/building': ['subtype', 'class', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'roof_orientation', 'roof_color', 'roof_material', 'facade_color', 'facade_material', 'has_parts', 'is_underground', 'num_floors_underground', '@height_source', '@geometry_source', 'names'],
-    'buildings/building_part': ['building_id', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'roof_orientation', 'roof_color', 'roof_material', 'is_underground', 'facade_material', 'facade_color', '@height_source', 'names'],
+    // `id` ties a building to its parts and to the roof meshes and bases keyed by it; without it both vanish silently.
+    'buildings/building': ['id', 'subtype', 'class', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'roof_orientation', 'roof_color', 'roof_material', 'facade_color', 'facade_material', 'has_parts', 'is_underground', 'num_floors_underground', '@height_source', '@geometry_source', 'names'],
+    'buildings/building_part': ['id', 'building_id', 'height', 'min_height', 'min_floor', 'num_floors', 'roof_shape', 'roof_height', 'roof_direction', 'roof_orientation', 'roof_color', 'roof_material', 'is_underground', 'facade_material', 'facade_color', '@height_source', 'names'],
     'places/place': ['taxonomy', 'basic_category', 'operating_status', 'confidence', 'brand', 'names', 'addresses', 'websites', 'socials', 'phones', 'emails'],
     'divisions/division_area': ['division_id', 'subtype', 'class'],
     'base/infrastructure': ['subtype', 'class', 'source_tags', 'level', 'height', 'wikidata'],

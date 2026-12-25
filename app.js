@@ -412,9 +412,17 @@ function classSelected(kind, value) {
   return state.classSel[kind].has(value) || (!classKinds[kind].values().includes(value) && state.classSel[kind].has(OTHER_CLASS));
 }
 
+// Infrastructure covers everything from runways to manholes, and all of it at once buries a city in dots. The card
+// starts on the transport-related types; the rest stay one tick away. Every other group starts with all of its types.
+const DEFAULT_FACILITIES = ['aerialway', 'airport', 'bridge', 'pedestrian', 'pier', 'quay', 'transit', 'transportation'];
+function defaultSelection(key, group) {
+  const values = group.items.map(item => item[0]);
+  return new Set(key === 'facilities' ? values.filter(value => DEFAULT_FACILITIES.includes(value)) : values);
+}
+
 const state = {
   mapTheme: savedMapTheme(),
-  selected: Object.fromEntries(Object.entries(groups).map(([key, group]) => [key, new Set(group.items.map(item => item[0]))])),
+  selected: Object.fromEntries(Object.entries(groups).map(([key, group]) => [key, defaultSelection(key, group)])),
   classSel: Object.fromEntries(Object.keys(classKinds).map(kind => [kind, allClassSelection(kind)])),
   classObserved: { buildings: new Map(), water: new Map(), facilities: new Map(), landuse: new Map() },
   classViewOnly: { buildings: true, water: true, facilities: true, landuse: true },
@@ -533,7 +541,7 @@ function applyOvertureSchema(schema) {
   }
   if (Number.isInteger(schema.taxonomyCount) && schema.taxonomyCount > 0) taxonomyCount = schema.taxonomyCount;
 
-  for (const [key, group] of Object.entries(groups)) state.selected[key] = new Set(group.items.map(entry => entry[0]));
+  for (const [key, group] of Object.entries(groups)) state.selected[key] = defaultSelection(key, group);
   for (const kind of Object.keys(classKinds)) state.classSel[kind] = allClassSelection(kind);
   state.landCover = new Set(landCoverItems.map(entry => entry[0]));
   state.divisionLevels = new Set(divisionLevels.map(level => level[0]));

@@ -66,6 +66,24 @@ test('the region outline layer is drawn only while a region is picked', () => {
   assert.equal(plain('layerVisibility()')['division-focus'], false);
 });
 
+test('infrastructure starts on its transport types, and a schema refresh keeps that default', () => {
+  const { evaluate, plain } = loadApp();
+  const ticked = () => [...evaluate('state.selected.facilities')].sort();
+  assert.deepEqual(ticked(), ['aerialway', 'airport', 'bridge', 'pedestrian', 'pier', 'quay', 'transit', 'transportation']);
+  for (const value of ticked()) {
+    assert.ok(plain('groups.facilities.items').some(item => item[0] === value), `${value} is not an infrastructure type`);
+  }
+  // Every other group still starts whole.
+  for (const key of Object.keys(plain('groups')).filter(key => key !== 'facilities')) {
+    assert.equal(evaluate(`state.selected.${key}.size`), plain(`groups.${key}.items`).length, key);
+  }
+  // Infrastructure is drawn only while something is ticked, so the default must not be empty.
+  assert.equal(plain('layerVisibility()')['facility-points'], true);
+  // A refresh that adds and removes Overture subtypes re-applies the default instead of ticking everything.
+  evaluate("applyOvertureSchema({ infrastructureSubtype: ['transit', 'manhole', 'hyperloop_pod'] })");
+  assert.deepEqual(ticked(), ['transit']);
+});
+
 test('shaped roofs read extra tiles only when they will be drawn', () => {
   const { evaluate } = loadApp();
   const state = evaluate('state');
