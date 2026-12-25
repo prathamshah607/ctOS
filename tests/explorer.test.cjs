@@ -147,6 +147,7 @@ test('raised building parts use ground-relative top and base heights', () => {
     if (operator === '+') return args.reduce((sum, arg) => sum + calculate(arg, properties), 0);
     if (operator === '-') return calculate(args[0], properties) - calculate(args[1], properties);
     if (operator === '*') return args.reduce((product, arg) => product * calculate(arg, properties), 1);
+    if (operator === 'min') return Math.min(...args.map(arg => calculate(arg, properties)));
     if (operator === 'max') return Math.max(...args.map(arg => calculate(arg, properties)));
     if (operator === 'all') return args.every(arg => calculate(arg, properties));
     if (operator === 'any') return args.some(arg => calculate(arg, properties));
@@ -157,15 +158,24 @@ test('raised building parts use ground-relative top and base heights', () => {
   };
   for (const [part, expectedBase, expectedTop] of [
     [{ min_height: 100, height: 130 }, 100, 130],
-    [{ min_floor: 10, height: 44 }, 32, 44],
-    [{ min_height: 100, num_floors: 3 }, 100, 109.6],
-    [{ min_floor: 10, num_floors: 13 }, 32, 41.6],
+    [{ min_floor: 10, height: 44 }, 36.6, 44],
+    [{ min_height: 100, num_floors: 3 }, 100, 110.98],
+    [{ min_floor: 10, num_floors: 13 }, 36.6, 47.58],
+    [{ num_floors: 3, roof_height: 2 }, 0, 12.98],
     [{ height: 20 }, 0, 20],
   ]) {
     assert.ok(Math.abs(calculate(baseExpression, part) - expectedBase) < 1e-9);
     assert.ok(Math.abs(calculate(topExpression, part) - expectedTop) < 1e-9);
   }
-  assert.equal(JSON.stringify(evaluate('activeShapedRoofFilter')()), '["==",1,0]', 'no wall is trimmed until its roof mesh exists');
+  // Walls must stop exactly where the roof mesh starts, whichever of the heights had to be estimated.
+  const wallTop = style.layers.find(item => item.id === 'building-shaped-walls').paint['fill-extrusion-height'];
+  for (const p of [{ height: 20, roof_height: 5 }, { height: 20 }, { height: 4 }, { height: 1.5 }, { height: 90 }, { num_floors: 4 }, { num_floors: 4, roof_height: 3 }, {},
+    { height: 40, min_height: 30 }, { min_floor: 2, num_floors: 5 }, { height: 6, roof_height: 9 }]) {
+    const spec = evaluate('roofSpec')({ ...p, roof_shape: 'gabled' });
+    assert.ok(spec, JSON.stringify(p));
+    assert.ok(Math.abs(calculate(wallTop, p) - spec.eave) < 1e-9, `walls meet the roof for ${JSON.stringify(p)}`);
+  }
+  assert.equal(JSON.stringify(evaluate('activeShapedRoofFilter')()), '["literal",false]', 'no wall is trimmed until its roof mesh exists');
   const roofPaintHex = evaluate('roofPaintHex');
   assert.equal(roofPaintHex({ roof_color: '#000000', roof_material: 'glass' }, { subtype: 'commercial' }), '#74b9f4');
   assert.equal(style.layers.some(item => item.id === 'building-part-roofs' || item.id === 'building-roofs'), false);
@@ -404,8 +414,45 @@ test('heights follow Overture fields and are flagged when estimated', () => {
   assert.equal(top({ height: 33 }), 33);
   assert.equal(estimated({ height: 33 }), false);
   assert.equal(estimated({ num_floors: 4 }), true);
-  assert.ok(Math.abs(top({ num_floors: 4 }) - 12.8) < 1e-9);
+  assert.ok(Math.abs(top({ num_floors: 4 }) - 14.64) < 1e-9);
   assert.equal(top({}), 8);
+});
+
+test('roofs with no recorded height are estimated within limits', () => {
+  const rise = evaluate('roofRise');
+  assert.equal(rise({ height: 10 }), 2.2);
+  assert.equal(rise({ height: 100 }), 4);
+  assert.equal(rise({ height: 4 }), 1.2);
+  assert.equal(rise({ height: 1 }), 0.6);
+  assert.equal(rise({ height: 100, roof_height: 40 }), 40, 'recorded roof heights are kept');
+});
+
+test('a building is drawn below parts that start above the ground, and whole when it has none', () => {
+  const find = (buildings, parts) => JSON.parse(JSON.stringify(evaluate('findBuildingBases')(buildings.map(properties => ({ properties })), parts.map(properties => ({ properties })))));
+  const parent = (id, more) => ({ id, has_parts: true, ...more });
+  assert.deepEqual(find(
+    [parent('floating'), parent('grounded'), parent('none'), parent('canopy', { class: 'roof' }), parent('raised', { min_height: 25 }), parent('under', { is_underground: true }), { id: 'plain', has_parts: false }],
+    [{ building_id: 'floating', min_height: 30 }, { building_id: 'floating', min_height: 20 }, { building_id: 'floating', is_underground: true }, { building_id: 'grounded', min_height: 9 }, { building_id: 'grounded' }, { building_id: 'canopy', min_height: 4 }, { building_id: 'raised', min_height: 25 }],
+  ), [['floating', 20], ['none', null]]);
+  assert.equal(JSON.stringify(evaluate('buildingBaseFilter()')), '["literal",false]');
+  evaluate("buildingBases = [['a', 20], ['b', null]]");
+  assert.equal(JSON.stringify(evaluate('buildingBaseFilter()')), '["match",["get","id"],["a","b"],true,false]');
+  assert.equal(JSON.stringify(evaluate('buildingBaseHeight()').slice(2)), '[["match",["get","id"],"a",20,10000]]');
+  evaluate('buildingBases = []');
+});
+
+test('recorded roof colours show only in the facade modes', () => {
+  const state = evaluate('state'), color = evaluate('roofColorHex');
+  const p = { roof_color: '#123456', roof_material: 'slate', height: 10, roof_shape: 'gabled' };
+  for (const mode of ['function', 'height', 'roof_shape', 'facade_color', 'facade_material']) {
+    state.buildingColor = mode;
+    const facade = mode.startsWith('facade'), shown = evaluate('layerVisibility()');
+    assert.equal(color(p, {}), facade ? '#123456' : evaluate('wallPaintHex')(p, {}), mode);
+    if (facade) assert.equal(color({ roof_material: 'slate' }, {}), '#404d5c');
+    assert.equal(shown['building-roof-caps'], facade && shown['building-extrusions']);
+    assert.equal(shown['building-part-roof-caps'], facade && shown['building-extrusions']);
+  }
+  state.buildingColor = 'function';
 });
 
 test('underground buildings are excluded from 3D layers', () => {
@@ -524,7 +571,7 @@ test('every road colour mode builds a valid style expression', () => {
 test('building height uses recorded height, then floors, and the minimum-height filter follows it', () => {
   const height = evaluate('recordedHeightOf');
   assert.equal(height({ height: 42 }), 42);
-  assert.equal(Math.round(height({ num_floors: 10 })), 32);
+  assert.equal(Math.round(height({ num_floors: 10 })), 37);
   assert.equal(height({}), -1);
   const band = evaluate('heightBandOf');
   assert.equal(band({ height: 5 }), 0);

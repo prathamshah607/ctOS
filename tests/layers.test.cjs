@@ -81,6 +81,26 @@ test('shaped roofs read extra tiles only when they will be drawn', () => {
   assert.equal(evaluate('roofsWanted()'), false, '2D');
 });
 
+test('part colours and building bases update with shaped roofs off, without reading extra tiles', () => {
+  const { evaluate, context } = loadApp();
+  const states = [], filters = [];
+  let rebuilds = 0;
+  context.mapStub = {
+    querySourceFeatures: (source, { sourceLayer }) => sourceLayer === 'building'
+      ? [{ properties: { id: 'b', has_parts: true, subtype: 'commercial', class: 'office' } }]
+      : [{ id: 7, properties: { id: 'p', building_id: 'b', min_height: 20, height: 60, roof_shape: 'gabled' } }],
+    setFeatureState: (target, value) => states.push([target.id, value.category]),
+    setPaintProperty() {}, setFilter: id => filters.push(id),
+  };
+  context.roofStub = { vertexCount: 0, rebuild() { rebuilds++; } };
+  evaluate('map = mapStub; shapedRoofLayer = roofStub; styleLoaded = true; state.threeD = true; state.options.roofDetails = false; updateRoofs()');
+  assert.deepEqual(states, [[7, 'commercial']]);
+  assert.deepEqual(filters, ['building-bases']);
+  assert.equal(rebuilds, 0, 'roof meshes, which read extra tiles, stay off');
+  evaluate('state.options.roofDetails = true; updateRoofs()');
+  assert.equal(rebuilds, 1);
+});
+
 test('the prefetcher warms only themes a visible layer draws at this zoom', () => {
   const { evaluate, context } = loadApp();
   evaluate("for (const theme of ['base', 'buildings', 'transportation', 'divisions', 'places', 'addresses']) archives.set(theme, {})");

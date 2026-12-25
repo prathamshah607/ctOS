@@ -375,6 +375,7 @@ const schema = {
   buildingClass: values(building, 'BuildingClass'),
   facadeMaterial: values(building, 'FacadeMaterial'),
   roofShape: values(building, 'RoofShape'),
+  roofMaterial: values(building, 'RoofMaterial'),
   infrastructureSubtype: values(infra, 'InfrastructureSubtype'),
   infrastructureClass: values(infra, 'InfrastructureClass'),
   waterSubtype: values(water, 'WaterSubtype'),

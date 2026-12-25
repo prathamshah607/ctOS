@@ -330,19 +330,23 @@ function roadColor() {
   return colorExpression('roads');
 }
 
-// Buildings: height is the recorded height, or floors at 3.2 m, and -1 when the tile has neither.
+// Metres per floor where only floors are recorded. Of the buildings that record both height and floors (5,345 in 28
+// cities), 3.66 fits better than 3.2 (mean error 4.3 m against 5.1 m).
+const FLOOR_HEIGHT = 3.66;
+const DEFAULT_BUILDING_HEIGHT = 8;
+// Buildings: height is the recorded height, or floors at FLOOR_HEIGHT, and -1 when the tile has neither.
 const buildingHeightBands = [
   [0, '#5c7fa8', 'Under 6 m'], [6, '#4d9fb8', '6–12 m'], [12, '#56bfa2', '12–20 m'], [20, '#a6d46b', '20–35 m'],
   [35, '#f0d85a', '35–60 m'], [60, '#f4a74f', '60–100 m'], [100, '#ee6a54', '100–200 m'], [200, '#d6407c', '200 m and taller'],
 ];
 const heightFilterSteps = [0, 5, 10, 15, 20, 30, 40, 60, 80, 100, 150, 200, 300];
 function buildingRecordedHeight() {
-  return ['case', ['has', 'height'], ['to-number', ['get', 'height'], -1], ['has', 'num_floors'], ['*', ['to-number', ['get', 'num_floors'], 0], 3.2], -1];
+  return ['case', ['has', 'height'], ['to-number', ['get', 'height'], -1], ['has', 'num_floors'], ['*', ['to-number', ['get', 'num_floors'], 0], FLOOR_HEIGHT], -1];
 }
 function recordedHeightOf(properties) {
   const height = Number(properties.height), floors = Number(properties.num_floors);
   if (properties.height !== undefined && Number.isFinite(height)) return height;
-  return properties.num_floors !== undefined && Number.isFinite(floors) ? floors * 3.2 : -1;
+  return properties.num_floors !== undefined && Number.isFinite(floors) ? floors * FLOOR_HEIGHT : -1;
 }
 function heightBandOf(properties) {
   const height = recordedHeightOf(properties);
@@ -515,6 +519,8 @@ function applyOvertureSchema(schema) {
   if (divisions) syncList(divisionLevels, divisions, value => [value, humanize(value)]);
   const roofs = validValues(schema.roofShape);
   if (roofs) syncList(roofShapes, roofs, colorPair);
+  const roofMaterialValues = validValues(schema.roofMaterial);
+  if (roofMaterialValues) syncList(roofMaterials, roofMaterialValues, colorPair);
   const landUse = validValues(schema.landUseClass);
   if (landUse) landUseClasses.splice(0, landUseClasses.length, ...landUse);
   const infrastructure = validValues(schema.infrastructureClass);
@@ -672,17 +678,54 @@ function partOpacity() {
   return ['case', isClassSelected, 1, 0];
 }
 
-const buildingBase = ['coalesce', ['get', 'min_height'], ['case', ['has', 'min_floor'], ['*', ['get', 'min_floor'], 3.2], 0]];
+const buildingBase = ['coalesce', ['get', 'min_height'], ['case', ['has', 'min_floor'], ['*', ['get', 'min_floor'], FLOOR_HEIGHT], 0]];
 // Published OSM-derived heights are ground-relative tops; min_height is the bottom.
 const floorSpan = ['max', 1, ['-', ['get', 'num_floors'], ['coalesce', ['get', 'min_floor'], 0]]];
-const buildingHeight = ['coalesce', ['get', 'height'], ['+', buildingBase, ['case', ['has', 'num_floors'], ['*', floorSpan, 3.2], 8]]];
+// A recorded height includes the roof; a height worked out from floors does not, so a recorded roof goes on top.
+const buildingHeight = ['coalesce', ['get', 'height'], ['+', buildingBase, ['case', ['has', 'num_floors'], ['+', ['*', floorSpan, FLOOR_HEIGHT], ['coalesce', ['get', 'roof_height'], 0]], DEFAULT_BUILDING_HEIGHT]]];
 // Walls are only trimmed to the eave for features whose roof mesh was really built
 // (meshedRoofIds, set by ShapedRoofs.rebuild), so no building is ever drawn too short.
 function activeShapedRoofFilter() {
-  if (!state.options.roofDetails || !meshedRoofIds.length) return ['==', 1, 0];
-  return ['in', ['to-string', ['get', 'id']], ['literal', meshedRoofIds]];
+  if (!state.options.roofDetails || !meshedRoofIds.length) return ['literal', false];
+  return ['match', ['get', 'id'], meshedRoofIds, true, false]; // a hash lookup; 'in' would scan the list for every building
 }
-const shapedWallHeight = ['max', buildingBase, ['-', buildingHeight, ['coalesce', ['get', 'roof_height'], 0]]];
+// Height of a sloped roof: as recorded, or 22% of the building within 1.2-4 m (at most 60% of it). roofRise() mirrors this.
+const buildingSpan = ['-', buildingHeight, buildingBase];
+const shapedRoofRise = ['case', ['>', ['coalesce', ['get', 'roof_height'], 0], 0], ['min', ['get', 'roof_height'], buildingSpan],
+  ['min', ['*', buildingSpan, 0.6], ['max', 1.2, ['min', 4, ['*', buildingSpan, 0.22]]]]];
+const shapedWallHeight = ['max', buildingBase, ['-', buildingHeight, shapedRoofRise]];
+// Buildings with has_parts are drawn as their parts. Where the loaded parts leave the ground floors out, the building
+// itself is drawn below them: [id, height of the lowest part], or [id, null] for a building with no parts at all.
+let buildingBases = [];
+function findBuildingBases(buildings, parts) {
+  const lowest = new Map(), bases = new Map();
+  for (const { properties: p } of parts) {
+    if (!p?.building_id || p.is_underground === true) continue;
+    lowest.set(p.building_id, Math.min(lowest.get(p.building_id) ?? Infinity, featureBase(p)));
+  }
+  for (const { properties: p } of buildings) {
+    // A canopy (class roof) really is open underneath.
+    if (!p?.id || p.has_parts !== true || p.is_underground === true || p.class === 'roof') continue;
+    const bottom = lowest.get(p.id);
+    if (bottom === undefined) bases.set(p.id, null);
+    else if (bottom > featureBase(p)) bases.set(p.id, bottom);
+  }
+  return [...bases].sort(([a], [b]) => (a < b ? -1 : 1));
+}
+function buildingBaseFilter() {
+  return buildingBases.length ? ['match', ['get', 'id'], buildingBases.map(([id]) => id), true, false] : ['literal', false];
+}
+function buildingBaseHeight() {
+  const capped = buildingBases.filter(([, height]) => height !== null);
+  return capped.length ? ['min', buildingHeight, ['match', ['get', 'id'], ...capped.flat(), 10000]] : buildingHeight;
+}
+function setBuildingBases(bases) {
+  if (JSON.stringify(bases) === JSON.stringify(buildingBases)) return;
+  buildingBases = bases;
+  if (!map || !styleLoaded) return;
+  map.setPaintProperty('building-bases', 'fill-extrusion-height', buildingBaseHeight());
+  map.setFilter('building-bases', buildingLayerFilters()['building-bases']);
+}
 // Overture: entirely-underground features "can be styled differently or omitted".
 const aboveGround = ['!=', ['get', 'is_underground'], true];
 function buildingLayerFilters() {
@@ -692,7 +735,11 @@ function buildingLayerFilters() {
   const shaped = ['all', building, aboveGround, solid, roofs];
   const tall = buildingHeightFilter() || ['literal', true];
   const shapedPart = ['all', aboveGround, roofs, tall];
+  const coloured = ['any', ['has', 'roof_color'], ['match', ['get', 'roof_material'], roofMaterials.map(([name]) => name), true, false]];
   return {
+    'building-bases': ['all', building, aboveGround, buildingBaseFilter()],
+    'building-roof-caps': ['all', building, aboveGround, solid, ['!', roofs], coloured],
+    'building-part-roof-caps': ['all', aboveGround, ['!', roofs], tall, coloured],
     'building-part-footprints': tall,
     'building-extrusions': ['all', building, aboveGround, solid, ['!', roofs]],
     'building-part-extrusions': ['all', aboveGround, ['!', roofs], tall],
@@ -706,6 +753,19 @@ const facadeMaterials = [
   ['plaster', '#d7cbbb'], ['plastic', '#b6b8a6'], ['stone', '#a7a39a'],
   ['timber_framing', '#b79068'], ['wood', '#a47d5d'],
 ];
+const roofMaterials = [
+  ['concrete', '#9e9e96'], ['copper', '#599e87'], ['eternit', '#7a8585'], ['glass', '#7aadc2'], ['grass', '#598c47'],
+  ['gravel', '#807a70'], ['metal', '#949ea6'], ['plastic', '#adada8'], ['roof_tiles', '#a84d33'], ['slate', '#404d5c'],
+  ['solar_panels', '#142945'], ['tar_paper', '#30302e'], ['thatch', '#ab8a4d'], ['wood', '#734d30'],
+];
+const ROOF_CAP_HEIGHT = 0.3;
+// Recorded roof colours belong to the two facade modes; in the others colour means function, height or roof shape.
+const roofColorsShown = () => state.buildingColor === 'facade_color' || state.buildingColor === 'facade_material';
+function roofCapColor(part = false) {
+  const plain = buildingColor(part);
+  return ['case', ['has', 'roof_color'], recordedFeatureColor(['get', 'roof_color'], plain),
+    ['match', ['get', 'roof_material'], ...roofMaterials.flatMap(([name, color]) => [name, featureColor(color)]), plain]];
+}
 function buildingFunctionColor(part = false) {
   return part
     ? ['match', partCategory(), ...groups.buildings.items.filter(item => item[0] !== 'unknown').flatMap(item => [item[0], featureColor(item[2])]), featureColor('#718481')]
@@ -768,6 +828,9 @@ function buildStyle(release) {
       { id: 'building-part-footprints', type: 'fill', source: 'buildings', 'source-layer': 'building_part', filter: lf['building-part-footprints'], layout: { visibility: 'none' }, paint: { 'fill-color': '#b9d7c9', 'fill-opacity': 0.42, 'fill-outline-color': '#d8efdf' } },
       { id: 'building-extrusions', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', filter: lf['building-extrusions'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(), 'fill-extrusion-height': buildingHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': 1 } },
       { id: 'building-part-extrusions', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building_part', filter: lf['building-part-extrusions'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(true), 'fill-extrusion-height': buildingHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': partOpacity() } },
+      { id: 'building-bases', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', filter: lf['building-bases'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(), 'fill-extrusion-height': buildingBaseHeight(), 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': 1 } },
+      { id: 'building-roof-caps', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', filter: lf['building-roof-caps'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': roofCapColor(), 'fill-extrusion-height': ['+', buildingHeight, ROOF_CAP_HEIGHT], 'fill-extrusion-base': buildingHeight, 'fill-extrusion-opacity': 1 } },
+      { id: 'building-part-roof-caps', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building_part', filter: lf['building-part-roof-caps'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': roofCapColor(true), 'fill-extrusion-height': ['+', buildingHeight, ROOF_CAP_HEIGHT], 'fill-extrusion-base': buildingHeight, 'fill-extrusion-opacity': partOpacity() } },
       { id: 'building-shaped-walls', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', filter: lf['building-shaped-walls'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(), 'fill-extrusion-height': shapedWallHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': 1 } },
       { id: 'building-part-shaped-walls', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building_part', filter: lf['building-part-shaped-walls'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': buildingColor(true), 'fill-extrusion-height': shapedWallHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': partOpacity() } },
       { id: 'building-shaped-pick', type: 'fill-extrusion', source: 'buildings', 'source-layer': 'building', filter: lf['building-shaped-pick'], layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': '#000000', 'fill-extrusion-height': buildingHeight, 'fill-extrusion-base': buildingBase, 'fill-extrusion-opacity': 0 } },
@@ -823,7 +886,9 @@ function themedStyle(release) {
   paint('road-labels', { 'text-color': p.label, 'text-halo-color': p.halo });
   paint('building-footprints', { 'fill-color': buildingColor(), 'fill-outline-color': p.outline });
   paint('building-part-footprints', { 'fill-color': mixHex(p.land, p.label, p.light ? .24 : .5), 'fill-outline-color': p.outline });
-  for (const id of ['building-extrusions', 'building-shaped-walls']) paint(id, { 'fill-extrusion-color': buildingColor() });
+  paint('building-roof-caps', { 'fill-extrusion-color': roofCapColor() });
+  paint('building-part-roof-caps', { 'fill-extrusion-color': roofCapColor(true) });
+  for (const id of ['building-extrusions', 'building-bases', 'building-shaped-walls']) paint(id, { 'fill-extrusion-color': buildingColor() });
   for (const id of ['building-part-extrusions', 'building-part-shaped-walls']) paint(id, { 'fill-extrusion-color': buildingColor(true) });
   paint('facility-areas', { 'fill-color': category('facilities', 'subtype'), 'fill-outline-color': p.outline, 'fill-opacity': p.light ? .65 : .54 });
   paint('facility-lines', { 'line-color': category('facilities', 'subtype') });
@@ -853,7 +918,7 @@ function applyMapTheme() {
 
 // Which sidebar card owns each map layer. 'background' and 'land' are the base map and always drawn.
 const cardLayers = {
-  buildings: ['building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick'],
+  buildings: ['building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick', 'building-bases', 'building-roof-caps', 'building-part-roof-caps'],
   landuse: ['land-use', 'land-use-points', 'land-use-lines'],
   regions: ['division-areas', 'division-focus', 'division-boundaries', 'division-outlines', 'division-labels'],
   transportation: ['road-casing', 'roads', 'turn-highlight', 'road-arrows', 'turn-restrictions', 'road-labels', 'ferries', 'rail-casing', 'rail', 'connectors'],
@@ -882,6 +947,7 @@ function layerVisibility() {
     'building-footprints': flat, 'building-part-footprints': flat && o.buildingParts,
     'building-extrusions': solid, 'building-part-extrusions': solid, 'building-shaped-walls': solid,
     'building-part-shaped-walls': solid, 'building-shaped-pick': solid, 'building-part-shaped-pick': solid,
+    'building-bases': solid, 'building-roof-caps': solid && roofColorsShown(), 'building-part-roof-caps': solid && roofColorsShown(),
     'land-use': landUse, 'land-use-points': landUse, 'land-use-lines': landUse,
     'division-areas': regions && o.divisionAreas, 'division-outlines': regions && o.divisionOutlines,
     'division-boundaries': regions && o.divisionBoundaries, 'division-labels': regions && o.divisionLabels,
@@ -928,10 +994,14 @@ function applyState() {
   applyBuildingFilters();
   map.setPaintProperty('building-part-extrusions', 'fill-extrusion-opacity', partOpacity());
   map.setPaintProperty('building-part-shaped-walls', 'fill-extrusion-opacity', partOpacity());
+  map.setPaintProperty('building-part-roof-caps', 'fill-extrusion-opacity', partOpacity());
   map.setPaintProperty('building-footprints', 'fill-color', buildingColor());
   map.setPaintProperty('building-extrusions', 'fill-extrusion-color', buildingColor());
   map.setPaintProperty('building-part-extrusions', 'fill-extrusion-color', buildingColor(true));
   map.setPaintProperty('building-shaped-walls', 'fill-extrusion-color', buildingColor());
+  map.setPaintProperty('building-bases', 'fill-extrusion-color', buildingColor());
+  map.setPaintProperty('building-roof-caps', 'fill-extrusion-color', roofCapColor());
+  map.setPaintProperty('building-part-roof-caps', 'fill-extrusion-color', roofCapColor(true));
   map.setPaintProperty('building-part-shaped-walls', 'fill-extrusion-color', buildingColor(true));
   for (const id of ['road-casing', 'roads', 'road-labels']) map.setFilter(id, roadFilter());
   map.setFilter('road-arrows', oneWayFilter());
@@ -1047,7 +1117,7 @@ function detailSectionsMarkup() {
       <p class="control-explainer compact" id="building-coverage"></p></div>
     <div class="detail-block"><h3>MINIMUM HEIGHT <output id="building-min-value">Any</output></h3>
       <input id="building-min-height" class="range-bare" type="range" min="0" max="${heightFilterSteps.length - 1}" step="1" value="0" aria-label="Minimum building height">
-      <p class="control-explainer compact">Hides lower buildings so towers stand out. Height is the recorded height, or floors at 3.2 m each. Buildings with neither are hidden while this is on. Detailed building parts are judged by their own height.</p></div>
+      <p class="control-explainer compact">Hides lower buildings so towers stand out. Height is the recorded height, or floors at ${FLOOR_HEIGHT} m each. Buildings with neither are hidden while this is on. Detailed building parts are judged by their own height.</p></div>
     ${classFilterMarkup('buildings', 'BUILDING TYPE', refine)}
   </section>`;
   const facilities = `<section class="detail-section" data-detail="facilities" data-title="Infrastructure" hidden>
@@ -3936,8 +4006,6 @@ function roofPaintHex(properties, parent) {
 // actually built (see meshedRoofIds), so a building is never drawn shorter
 // than its recorded height.
 // ---------------------------------------------------------------------------
-const FLOOR_HEIGHT = 3.2;
-const DEFAULT_BUILDING_HEIGHT = 8;
 // Every Overture RoofShape is in one of these two lists (tested). Unmeshed shapes keep a flat top at full height.
 const ROOF_SHAPES = new Set(['pyramidal', 'skillion', 'gabled', 'hipped', 'half_hipped', 'gambrel', 'mansard', 'saltbox', 'dome', 'spherical', 'round', 'onion']);
 const UNMESHED_ROOF_SHAPES = ['flat', 'sawtooth'];
@@ -3969,20 +4037,23 @@ function featureTop(p) {
   if (height !== null) return height;
   const floors = numberOrNull(p.num_floors);
   const span = floors === null ? null : Math.max(1, floors - (numberOrNull(p.min_floor) ?? 0));
-  return featureBase(p) + (span === null ? DEFAULT_BUILDING_HEIGHT : span * FLOOR_HEIGHT);
+  return featureBase(p) + (span === null ? DEFAULT_BUILDING_HEIGHT : span * FLOOR_HEIGHT + (numberOrNull(p.roof_height) ?? 0));
+}
+
+// Mirrors the shapedRoofRise style expression, so walls stop exactly where the roof mesh starts.
+function roofRise(p) {
+  const span = featureTop(p) - featureBase(p), recorded = numberOrNull(p.roof_height);
+  return recorded > 0 ? Math.min(recorded, span) : Math.min(span * 0.6, Math.max(1.2, Math.min(4, span * 0.22)));
 }
 
 function heightIsEstimated(p) { return numberOrNull(p.height) === null; }
 
 function roofSpec(p) {
   if (!ROOF_SHAPES.has(p.roof_shape) || p.is_underground === true || p.has_parts === true) return null;
-  const height = numberOrNull(p.height);
-  const roofHeight = numberOrNull(p.roof_height);
-  if (height === null || roofHeight === null || roofHeight <= 0) return null;
-  const rise = Math.min(roofHeight, height - featureBase(p));
+  const height = featureTop(p), rise = roofRise(p);
   if (!(rise > 0.05)) return null;
   if (p.roof_shape === 'skillion' && numberOrNull(p.roof_direction) === null) return null;
-  return { shape: p.roof_shape, rise, eave: height - rise };
+  return { shape: p.roof_shape, rise, eave: height - rise, estimated: !(numberOrNull(p.roof_height) > 0) };
 }
 
 const cross2 = (a, b, c) => (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
@@ -4160,31 +4231,28 @@ function roofProfile(shape) {
 function meshDistanceField(outer, spec) {
   const xs = outer.map(pt => pt[0]), ys = outer.map(pt => pt[1]);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const cell = Math.max(Math.max(maxX - minX, maxY - minY) / 24, 0.75);
+  // An estimated roof is low and approximate, so it gets a coarser grid.
+  const cell = spec.estimated ? Math.max(Math.max(maxX - minX, maxY - minY) / 14, 1.5) : Math.max(Math.max(maxX - minX, maxY - minY) / 24, 0.75);
   const nx = Math.ceil((maxX - minX) / cell), ny = Math.ceil((maxY - minY) / cell);
   if (nx * ny > 2500) return null;
   const segments = outer.map((a, i) => [a, outer[(i + 1) % outer.length]]);
-  const distances = new Map();
-  const distance = pt => {
-    const key = `${pt[0].toFixed(4)},${pt[1].toFixed(4)}`;
-    let d = distances.get(key);
-    if (d === undefined) { d = Infinity; for (const [a, b] of segments) d = Math.min(d, segmentDistance(pt, a, b)); distances.set(key, d); }
-    return d;
-  };
+  const distance = pt => { let d = Infinity; for (const [a, b] of segments) d = Math.min(d, segmentDistance(pt, a, b)); return d; };
   const pieces = [];
   let deepest = 0;
   for (let i = 0; i < nx; i++) {
+    const x0 = minX + i * cell, x1 = x0 + cell;
+    const column = clipRing(clipRing(outer, pt => pt[0] - x0), pt => x1 - pt[0]);
+    if (column.length < 3) continue;
     for (let j = 0; j < ny; j++) {
-      const x0 = minX + i * cell, x1 = x0 + cell, y0 = minY + j * cell, y1 = y0 + cell;
-      let poly = clipRing(outer, pt => pt[0] - x0);
-      poly = clipRing(poly, pt => x1 - pt[0]);
-      poly = clipRing(poly, pt => pt[1] - y0);
+      const y0 = minY + j * cell, y1 = y0 + cell;
+      let poly = clipRing(column, pt => pt[1] - y0);
       poly = clipRing(poly, pt => y1 - pt[1]);
       if (poly.length < 3 || Math.abs(ringArea(poly)) < 1e-4) continue;
       const mesh = triangulateRings([poly]);
       if (!mesh) return null;
+      mesh.depths = mesh.points.map(distance);
       pieces.push(mesh);
-      for (const pt of mesh.points) deepest = Math.max(deepest, distance(pt));
+      for (const depth of mesh.depths) deepest = Math.max(deepest, depth);
     }
   }
   if (deepest < 0.5 || !pieces.length) return null;
@@ -4192,7 +4260,7 @@ function meshDistanceField(outer, spec) {
   const out = { roof: [], wall: [], smooth: CURVED_ROOFS.has(spec.shape) };
   for (const mesh of pieces) {
     for (let i = 0; i < mesh.triangles.length; i += 3) {
-      out.roof.push([0, 1, 2].map(k => { const pt = mesh.points[mesh.triangles[i + k]]; return [pt[0], pt[1], spec.rise * profile(Math.min(1, distance(pt) / deepest))]; }));
+      out.roof.push([0, 1, 2].map(k => { const index = mesh.triangles[i + k], pt = mesh.points[index]; return [pt[0], pt[1], spec.rise * profile(Math.min(1, mesh.depths[index] / deepest))]; }));
     }
   }
   return out;
@@ -4491,7 +4559,11 @@ function wallPaintHex(p, parent) {
 }
 
 function roofColorHex(p, parent) {
-  if (state.buildingColor !== 'function' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.roof_color || '')) return recordedHexColor(p.roof_color);
+  if (roofColorsShown()) {
+    if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.roof_color || '')) return recordedHexColor(p.roof_color);
+    const material = roofMaterials.find(([name]) => name === p.roof_material);
+    if (material) return featureColor(material[1]);
+  }
   return wallPaintHex(p, parent);
 }
 
@@ -4561,7 +4633,7 @@ class ShapedRoofs {
       const parent = p.building_id ? parents.get(p.building_id) : p;
       if (!categorySelected(parent?.subtype || 'unknown', parent?.class || 'unknown')) continue;
       if (!heightSelected(p)) continue;
-      const cacheKey = `${p.id}|${roofSignature(pieceGeometry)}|${spec.shape}|${spec.rise}|${p.roof_direction}|${p.roof_orientation}`;
+      const cacheKey = `${p.id}|${roofSignature(pieceGeometry)}|${spec.shape}|${spec.rise}|${spec.estimated}|${p.roof_direction}|${p.roof_orientation}`;
       let mesh = roofMeshCache.get(cacheKey);
       if (mesh === undefined) {
         mesh = meshRoofFeature(pieceGeometry, spec, p) || false;
@@ -4576,7 +4648,7 @@ class ShapedRoofs {
       const emit = (triangle, rgb, shades) => {
         triangle.forEach(([x, y, z], k) => vertices.push(anchor.x - origin.x + x * unit, anchor.y - origin.y - y * unit, (spec.eave + z) * unit, rgb[0] * shades[k], rgb[1] * shades[k], rgb[2] * shades[k]));
       };
-      const shades = roofShades(mesh.roof, mesh.smooth);
+      const shades = mesh.shades ||= roofShades(mesh.roof, mesh.smooth);
       mesh.roof.forEach((triangle, index) => { if (shades[index]) emit(triangle, roofRgb, shades[index]); });
       for (const triangle of mesh.wall) emit(triangle, wallRgb, [0.8, 0.8, 0.8]);
       meshed.push(p.id);
@@ -4612,10 +4684,9 @@ function scheduleRoofUpdate() {
 }
 
 function updateRoofs() {
-  if (!map || !shapedRoofLayer || !roofsWanted()) {
-    if (shapedRoofLayer?.vertexCount) shapedRoofLayer.rebuild([], new Map());
-    return;
-  }
+  const roofs = map && shapedRoofLayer && roofsWanted();
+  if (!roofs && shapedRoofLayer?.vertexCount) shapedRoofLayer.rebuild([], new Map());
+  if (!map || !shapedRoofLayer || !layerVisibility()['building-extrusions']) return;
   const buildings = map.querySourceFeatures('buildings', { sourceLayer: 'building' });
   const parts = map.querySourceFeatures('buildings', { sourceLayer: 'building_part' });
   const parents = new Map();
@@ -4630,7 +4701,8 @@ function updateRoofs() {
       assignedPartCategories.set(feature.id, signature);
     }
   }
-  if (shapedRoofLayer) shapedRoofLayer.rebuild([...buildings, ...parts], parents);
+  setBuildingBases(findBuildingBases(buildings, parts));
+  if (roofs) shapedRoofLayer.rebuild([...buildings, ...parts], parents);
 }
 
 // The app always starts on VETTED_RELEASE, the release this build was tested against. Visitors never follow Overture's
@@ -5215,12 +5287,12 @@ async function main() {
     if (transitClick(event)) return;
     const junction = map.getLayer('turn-restrictions') && map.queryRenderedFeatures(event.point, { layers: ['turn-restrictions'] })[0];
     if (junction) { openTurnJunction(junction); return; }
-    const layerIds = ['places', 'facility-points', 'facility-lines', 'facility-areas', 'building-part-shaped-pick', 'building-shaped-pick', 'building-part-shaped-walls', 'building-shaped-walls', 'building-part-extrusions', 'building-extrusions', 'building-part-footprints', 'building-footprints', 'connectors', 'rail', 'roads', 'ferries', 'addresses', 'division-areas', 'division-boundaries', 'water-points', 'waterway-labels', 'water-body-labels', 'water-lines', 'water-fill', 'bathymetry', 'land-points', 'land-lines', 'land-detail-labels', 'land-use-points', 'land-use-lines', 'land-use', 'land-cover'].filter(id => map.getLayer(id));
+    const layerIds = ['places', 'facility-points', 'facility-lines', 'facility-areas', 'building-part-roof-caps', 'building-roof-caps', 'building-bases', 'building-part-shaped-pick', 'building-shaped-pick', 'building-part-shaped-walls', 'building-shaped-walls', 'building-part-extrusions', 'building-extrusions', 'building-part-footprints', 'building-footprints', 'connectors', 'rail', 'roads', 'ferries', 'addresses', 'division-areas', 'division-boundaries', 'water-points', 'waterway-labels', 'water-body-labels', 'water-lines', 'water-fill', 'bathymetry', 'land-points', 'land-lines', 'land-detail-labels', 'land-use-points', 'land-use-lines', 'land-use', 'land-cover'].filter(id => map.getLayer(id));
     const hits = map.queryRenderedFeatures(event.point, { layers: layerIds });
     if (hits.length) showInspector(hits[0], [event.lngLat.lng, event.lngLat.lat]);
   });
   map.on('mousemove', event => {
-    const hits = map.queryRenderedFeatures(event.point, { layers: ['turn-restrictions', 'transit-stations', 'transit-stops', 'transit-lines', 'transit-ferry-lines', 'places', 'building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick', 'roads', 'rail', 'water-points', 'water-lines', 'connectors', 'facility-points'].filter(id => map.getLayer(id)) });
+    const hits = map.queryRenderedFeatures(event.point, { layers: ['turn-restrictions', 'transit-stations', 'transit-stops', 'transit-lines', 'transit-ferry-lines', 'places', 'building-footprints', 'building-part-footprints', 'building-extrusions', 'building-part-extrusions', 'building-shaped-walls', 'building-part-shaped-walls', 'building-shaped-pick', 'building-part-shaped-pick', 'building-bases', 'building-roof-caps', 'building-part-roof-caps', 'roads', 'rail', 'water-points', 'water-lines', 'connectors', 'facility-points'].filter(id => map.getLayer(id)) });
     map.getCanvas().style.cursor = hits.length ? 'pointer' : '';
   });
 }
